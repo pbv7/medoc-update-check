@@ -936,10 +936,95 @@ function Write-EventLogEntry {
     }
 }
 
+function Send-TelegramMessage {
+    <#
+    .SYNOPSIS
+        Sends a Telegram message and retries temporary failures
+
+    .DESCRIPTION
+        Retries when Telegram cannot be reached, is overloaded (HTTP 429) or has a server error (HTTP 5xx).
+        Other answers, such as a wrong token or chat ID, are not retried because a retry cannot help.
+
+    .PARAMETER BotToken
+        Telegram bot token
+
+    .PARAMETER ChatId
+        Telegram chat/channel ID
+
+    .PARAMETER Text
+        Message text
+
+    .PARAMETER RetryDelaySeconds
+        Pauses between attempts. The number of attempts is one more than the number of pauses.
+
+    .OUTPUTS
+        Hashtable with the following keys:
+        - Sent: $true if Telegram accepted the message
+        - EventId: Event ID from [MedocEventId] enum if not sent, otherwise $null
+        - ErrorMessage: What went wrong if not sent, otherwise $null
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BotToken,
+
+        [Parameter(Mandatory = $true)]
+        [string]$ChatId,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Text,
+
+        [int[]]$RetryDelaySeconds = @(10, 30, 60)
+    )
+
+    $uri = "https://api.telegram.org/bot$BotToken/sendMessage"
+    $maxAttempts = $RetryDelaySeconds.Count + 1
+
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        try {
+            $response = Invoke-RestMethod -Uri $uri -Method Post -TimeoutSec 30 -ErrorAction Stop -Body @{
+                chat_id = $ChatId
+                text    = $Text
+            }
+        } catch {
+            # Status code is 0 when there was no answer at all (network failure or timeout)
+            $statusCode = [int]$_.Exception.Response.StatusCode
+            $isTemporary = ($statusCode -eq 0) -or ($statusCode -eq 429) -or ($statusCode -ge 500)
+
+            if ($isTemporary -and $attempt -lt $maxAttempts) {
+                $delay = $RetryDelaySeconds[$attempt - 1]
+                Write-Warning "Telegram attempt $attempt of $maxAttempts failed, next one in $delay seconds: $_"
+                Start-Sleep -Seconds $delay
+                continue
+            }
+
+            return @{
+                Sent         = $false
+                EventId      = [MedocEventId]::TelegramSendError
+                ErrorMessage = "Failed to send Telegram message (attempts: $attempt): $_"
+            }
+        }
+
+        if (-not $response.ok) {
+            return @{
+                Sent         = $false
+                EventId      = [MedocEventId]::TelegramAPIError
+                ErrorMessage = "Telegram API error: $($response.description)"
+            }
+        }
+
+        return @{ Sent = $true; EventId = $null; ErrorMessage = $null }
+    }
+}
+
 function Invoke-MedocUpdateCheck {
     <#
     .SYNOPSIS
         Main function to check M.E.Doc update status and send notification
+
+    .DESCRIPTION
+        Checks the logs, sends the result to Telegram, then saves the checkpoint and writes the
+        result to the Event Log. The checkpoint is saved only after Telegram accepted the message,
+        so an update is not lost when Telegram cannot be reached.
 
     .PARAMETER Config
         Hashtable with configuration (required keys):
@@ -1147,49 +1232,38 @@ function Invoke-MedocUpdateCheck {
     # Use Event ID from updateResult
     $eventId = [int]$updateResult.ErrorId
 
-    # Update checkpoint file FIRST with current timestamp (safer: prevents duplicate notifications if Telegram send fails)
-    # If checkpoint write fails, we abort before sending notification
-    try {
-        $currentTimestamp | Set-Content $Config.LastRunFile
-    } catch {
-        $errorMsg = "Failed to update checkpoint file: $_"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::CheckpointWriteError) -EventLogSource $Config.EventLogSource
-        Write-Error $errorMsg
-        return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::CheckpointWriteError) -NotificationSent:$false -UpdateResult $updateResult)
+    # Send first, save the checkpoint after. If sending fails, the checkpoint stays unchanged
+    # and the next run reports the same update again.
+    $sendResult = Send-TelegramMessage -BotToken $Config.BotToken -ChatId $Config.ChatId -Text $telegramMessage
+    if (-not $sendResult.Sent) {
+        Write-EventLogEntry -Message $sendResult.ErrorMessage -EventType Error -EventId $sendResult.EventId -EventLogSource $Config.EventLogSource
+        Write-Error $sendResult.ErrorMessage
+        return (New-OutcomeObject -Outcome 'Error' -EventId $sendResult.EventId -NotificationSent:$false -UpdateResult $updateResult)
     }
 
-    # Send message to Telegram (after checkpoint is safely written)
-    $uri = "https://api.telegram.org/bot$($Config.BotToken)/sendMessage"
+    # Save the checkpoint right after sending, so nothing in between can cause a duplicate message
+    $checkpointError = $null
     try {
-        $response = Invoke-RestMethod -Uri $uri -Method Post -Body @{
-            chat_id = $Config.ChatId
-            text    = $telegramMessage
-        }
-
-        if (-not $response.ok) {
-            $errorMsg = "Telegram API error: $($response.description)"
-            Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::TelegramAPIError) -EventLogSource $Config.EventLogSource
-            Write-Error $errorMsg
-            # Checkpoint already written, so no duplicate notification on retry
-            return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::TelegramAPIError) -NotificationSent:$false -UpdateResult $updateResult)
-        }
-
-        # Log message send with appropriate level: success/no-update = Information, all failures = Error
-        $logLevel = switch ($eventId) {
-            ([int][MedocEventId]::Success) { "Information" }        # Success - both markers confirmed
-            ([int][MedocEventId]::NoUpdate) { "Information" }       # No update - normal condition, not an error
-            ([int][MedocEventId]::UpdateValidationFailed) { "Error" } # Marker validation failed
-            default { "Error" }                                       # Other event IDs (all are errors)
-        }
-        Write-EventLogEntry -Message $eventLogMessage `
-            -EventType $logLevel -EventId $eventId `
-            -EventLogSource $Config.EventLogSource
+        $currentTimestamp | Set-Content $Config.LastRunFile -ErrorAction Stop
     } catch {
-        $errorMsg = "Failed to send Telegram message: $_"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::TelegramSendError) -EventLogSource $Config.EventLogSource
-        Write-Error $errorMsg
-        # Checkpoint already written, so no duplicate notification on retry
-        return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::TelegramSendError) -NotificationSent:$false -UpdateResult $updateResult)
+        $checkpointError = "Failed to update checkpoint file (the Telegram message was sent, the next run may repeat it): $_"
+    }
+
+    # Log the result with appropriate level: success/no-update = Information, all failures = Error
+    $logLevel = switch ($eventId) {
+        ([int][MedocEventId]::Success) { "Information" }          # Success - both markers confirmed
+        ([int][MedocEventId]::NoUpdate) { "Information" }         # No update - normal condition, not an error
+        ([int][MedocEventId]::UpdateValidationFailed) { "Error" } # Marker validation failed
+        default { "Error" }                                       # Other event IDs (all are errors)
+    }
+    Write-EventLogEntry -Message $eventLogMessage `
+        -EventType $logLevel -EventId $eventId `
+        -EventLogSource $Config.EventLogSource
+
+    if ($checkpointError) {
+        Write-EventLogEntry -Message $checkpointError -EventType Error -EventId ([MedocEventId]::CheckpointWriteError) -EventLogSource $Config.EventLogSource
+        Write-Error $checkpointError
+        return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::CheckpointWriteError) -NotificationSent:$true -UpdateResult $updateResult)
     }
 
     # Determine final outcome mapping for success / no-update / validation failure

@@ -433,7 +433,7 @@ Get-Item "$env:ProgramData\MedocUpdateCheck\checkpoints\last_run_*"
 
 Verify alerting works by testing failure conditions:
 
-- ☐ Block Telegram API → Event ID 1401 and exit code 1
+- ☐ Block Telegram API → Event ID 1401 and exit code 1 after up to 4 minutes (the script retries)
 - ☐ Point `MedocLogsPath` in a test config to an empty folder → Event ID 1200 and exit code 1
 
 These errors do not reach Telegram. Watch the Event Log or the exit code.
@@ -489,7 +489,8 @@ If bot token needs rotation:
 #### Recommended Alerting Strategy
 
 - Alert on exit codes 1 and 2
-- Do not restart automatically: the checkpoint is usually saved already, so a rerun reports NO UPDATE and hides the failure
+- Do not restart automatically on exit code 2: the failed update was already reported, so a rerun reports NO UPDATE
+- After a Telegram failure (exit code 1, Event ID 1401) a rerun is safe: it reports the same update again
 - Exit code 0 is expected for normal operations (Success or NoUpdate)
 - See [README.md - Exit Codes](README.md#exit-codes) for user-focused documentation
 - For full API details, see `Get-ExitCodeForOutcome` in [lib/MedocUpdateCheck.psm1](lib/MedocUpdateCheck.psm1)
