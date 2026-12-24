@@ -564,7 +564,7 @@ Supports checkpoint filtering (`-SinceTime` parameter) to avoid processing same 
 
 - Calls Test-UpdateOperationSuccess to get update status
 - Formats messages for Telegram and Event Log based on status
-- Saves the checkpoint, then sends the Telegram notification
+- Sends the Telegram notification (up to 4 attempts if Telegram cannot be reached), then saves the checkpoint
 - Writes to Windows Event Log with appropriate EventId (using MedocEventId enum)
 - Returns an object with `Outcome` ("Success", "NoUpdate", "UpdateFailed" or "Error"), `EventId`, `NotificationSent` and `UpdateResult`
 
@@ -683,8 +683,8 @@ Common terms used throughout this project and documentation:
 
 - **Event Log Message** - Structured key=value format message written to Windows Event Log (machine-readable, for compliance)
 
-- **Checkpoint / Checkpoint File** - Stores timestamp of the last completed check (also after a
-  failed update or a failed Telegram send) to prevent duplicate Telegram notifications
+- **Checkpoint / Checkpoint File** - Stores timestamp of the last check whose Telegram message was
+  sent, to prevent duplicate Telegram notifications
 
 - **Config File** - Server-specific configuration file (Config-ComputerName.ps1) containing
   server name and log path; Telegram credentials are loaded from the encrypted file

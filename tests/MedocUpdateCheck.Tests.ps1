@@ -1005,6 +1005,16 @@ Describe "Get-ExitCodeForOutcome - Exit Code Mapping" {
 
 Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
+    BeforeEach {
+        # Never contact the real Telegram from tests: answer like Telegram does for a wrong token
+        Mock -ModuleName MedocUpdateCheck -CommandName Start-Sleep -MockWith { }
+        Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
+            throw [Microsoft.PowerShell.Commands.HttpResponseException]::new(
+                "Unauthorized",
+                [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::Unauthorized))
+        }
+    }
+
     Context "Configuration validation - Required keys" {
         It "Should return Error outcome when ServerName is missing" {
             $logsDir = Join-Path $script:testDataDir "success-both-markers"
@@ -1292,6 +1302,37 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
         }
     }
 
+    Context "Recovery after a Telegram outage" {
+        It "Should report the update on the next run if sending failed" {
+            $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("MedocUpdateCheck_Test_{0}" -f ([System.Guid]::NewGuid().ToString('N')))
+            New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+            $script:tempDirectories += $tempDir
+            $config = @{
+                ServerName    = "TEST-SERVER"
+                MedocLogsPath = Join-Path $script:testDataDir "success-both-markers"
+                BotToken      = "123456789:ABCDEFGHijklmnopqrstuvwxyz123456789"
+                ChatId        = "12345"
+                LastRunFile   = Join-Path $tempDir "checkpoint.txt"
+            }
+
+            # Run 1: Telegram is down
+            Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith { throw "Network failure" }
+            $first = Invoke-MedocUpdateCheck -Config $config -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
+            $first.EventId | Should -Be ([MedocEventId]::TelegramSendError)
+            Test-Path $config.LastRunFile | Should -Be $false
+
+            # Run 2: Telegram works again, so the same update is reported
+            Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith { @{ ok = $true } }
+            $second = Invoke-MedocUpdateCheck -Config $config -WarningAction SilentlyContinue
+            $second.Outcome | Should -Be 'Success'
+            Test-Path $config.LastRunFile | Should -Be $true
+
+            # Run 3: the update is not reported twice
+            $third = Invoke-MedocUpdateCheck -Config $config -WarningAction SilentlyContinue
+            $third.Outcome | Should -Be 'NoUpdate'
+        }
+    }
+
     Context "Notification pipeline" {
         BeforeAll {
             $script:createUpdateResult = {
@@ -1386,22 +1427,64 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
             $result.Outcome | Should -Be 'Error'
             $result.EventId | Should -Be ([MedocEventId]::TelegramAPIError)
             $result.NotificationSent | Should -Be $false
+            $script:checkpointWrites.Count | Should -Be 0
         }
 
         It "Should handle Telegram send exceptions" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
                 param($Uri, $Method, $Body)
+                $script:restCallCount++ | Out-Null
                 throw "Network failure"
             }
 
-            $result = Invoke-MedocUpdateCheck -Config $script:notificationConfig -ErrorAction SilentlyContinue
+            $result = Invoke-MedocUpdateCheck -Config $script:notificationConfig -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
 
             $result.Outcome | Should -Be 'Error'
             $result.EventId | Should -Be ([MedocEventId]::TelegramSendError)
             $result.NotificationSent | Should -Be $false
+            $script:restCallCount | Should -Be 4
+            $script:checkpointWrites.Count | Should -Be 0
         }
 
-        It "Should return checkpoint write errors before notification" {
+        It "Should retry when Telegram cannot be reached and then succeed" {
+            Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
+                param($Uri, $Method, $Body)
+                $script:restCallCount++ | Out-Null
+                if ($script:restCallCount -lt 3) { throw "Network failure" }
+                @{ ok = $true }
+            }
+
+            $result = Invoke-MedocUpdateCheck -Config $script:notificationConfig -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
+
+            $result.Outcome | Should -Be 'Success'
+            $result.NotificationSent | Should -Be $true
+            $script:restCallCount | Should -Be 3
+            $script:checkpointWrites.Count | Should -Be 1
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Start-Sleep -Times 2 -Exactly
+        }
+
+        It "Should send <Expected> time(s) when Telegram answers with HTTP <StatusCode>" -TestCases @(
+            @{ StatusCode = 400; Expected = 1 }
+            @{ StatusCode = 401; Expected = 1 }
+            @{ StatusCode = 429; Expected = 4 }
+            @{ StatusCode = 503; Expected = 4 }
+        ) {
+            $script:httpStatus = $StatusCode
+            Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
+                $script:restCallCount++ | Out-Null
+                throw [Microsoft.PowerShell.Commands.HttpResponseException]::new(
+                    "HTTP error",
+                    [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$script:httpStatus))
+            }
+
+            $result = Invoke-MedocUpdateCheck -Config $script:notificationConfig -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
+
+            $result.EventId | Should -Be ([MedocEventId]::TelegramSendError)
+            $script:restCallCount | Should -Be $Expected
+            $script:checkpointWrites.Count | Should -Be 0
+        }
+
+        It "Should report checkpoint write errors after the message is sent" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
                 param($Uri, $Method, $Body)
                 $script:restCallCount++ | Out-Null
@@ -1416,7 +1499,8 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
             $result.Outcome | Should -Be 'Error'
             $result.EventId | Should -Be ([MedocEventId]::CheckpointWriteError)
-            $script:restCallCount | Should -Be 0
+            $result.NotificationSent | Should -Be $true
+            $script:restCallCount | Should -Be 1
         }
 
         It "Should map marker failures to UpdateFailed outcome" {
@@ -1595,6 +1679,16 @@ Describe "Error Status Constants" {
 }
 
 Describe "Invoke-MedocUpdateCheck - Outcome Enum Values" {
+
+    BeforeEach {
+        # Never contact the real Telegram from tests: answer like Telegram does for a wrong token
+        Mock -ModuleName MedocUpdateCheck -CommandName Start-Sleep -MockWith { }
+        Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
+            throw [Microsoft.PowerShell.Commands.HttpResponseException]::new(
+                "Unauthorized",
+                [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::Unauthorized))
+        }
+    }
 
     Context "Outcome property values" {
         It "Should return 'Success' outcome for successful updates" {

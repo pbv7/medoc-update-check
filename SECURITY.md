@@ -696,13 +696,13 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 | ID | Level | Scenario | Meaning | Action |
 |---|---|---|---|---|
 | **1400** | Error | ❌ Telegram API Error | Telegram answered without an HTTP error but reported a failure (rare) | Check the error text in the event |
-| **1401** | Error | ❌ Telegram Send Failed | Network error, or Telegram rejected the request (wrong token, wrong chat ID, rate limit) | Check the error text, network and credentials |
+| **1401** | Error | ❌ Telegram Send Failed | Network error, or Telegram rejected the request (wrong token, wrong chat ID, rate limit) | Check the error text, network and credentials. The next run reports the update again |
 
 #### Checkpoint/State Errors (1500-1599)
 
 | ID | Level | Scenario | Meaning | Action |
 |---|---|---|---|---|
-| **1500** | Error | ❌ Checkpoint Write Failed | Cannot save checkpoint file | Check disk space and ProgramData permissions |
+| **1500** | Error | ❌ Checkpoint Write Failed | Message sent, but the checkpoint file was not saved, so the next run may repeat the message | Check disk space and ProgramData permissions |
 
 #### Unexpected Errors (1900+)
 

@@ -159,8 +159,8 @@ security considerations, and workflow procedures for this project.
 5. **Idempotency**
    - Running the script multiple times should be safe
    - Checkpoint system prevents duplicate notifications
-   - The checkpoint is saved before the Telegram message. If sending fails, the notification is not
-     repeated (check Event ID 1401)
+   - The checkpoint is saved only after the Telegram message is sent. If sending fails, the next run
+     reports the same update again
 
 6. **Universal Code: System Variables Instead of Hardcoded Paths**
    - **NEVER hardcode** system paths like `C:\ProgramData` or `C:\Windows`

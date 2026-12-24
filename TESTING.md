@@ -1353,9 +1353,10 @@ check multiple times per day. Each update is reported once. Later runs send `NO 
 
 1. The first run has no checkpoint, so it reads all log entries.
 2. Each run looks only for updates since the time in the checkpoint file.
-3. Each completed check saves the current time to the checkpoint file, then sends the Telegram message.
+3. Each check sends the Telegram message, then saves the time of the check to the checkpoint file.
 
-If sending fails, that update is not reported again: the checkpoint is already saved. Check the Event Log for Event ID 1401.
+If Telegram cannot be reached, is overloaded or has a server error, the script tries again after 10, 30 and 60 seconds. If all
+attempts fail, it logs Event ID 1401 and does not change the checkpoint, so the next run reports the same update.
 
 ### Example Scenario
 
@@ -1398,7 +1399,7 @@ The checkpoint file is simple text containing a single timestamp:
 ```
 
 - Format: `dd.MM.yyyy HH:mm:ss`
-- Updated on every completed check, just before the Telegram message is sent
+- Updated after each check, once the Telegram message is sent
 - Created automatically on first run
 - Can be manually deleted to force reprocessing of old updates
 
