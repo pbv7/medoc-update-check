@@ -1,5 +1,6 @@
 #!/usr/bin/env pwsh
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
 Shared helper function for log file filtering operations.
@@ -130,6 +131,11 @@ function Get-LogFilterPatterns {
     .OUTPUTS
     Array of pattern strings (empty/comment lines removed).
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSUseSingularNouns',
+        '',
+        Justification = 'Returns all patterns from the file.'
+    )]
     param(
         [Parameter(Mandatory = $true)]
         [ValidateNotNullOrEmpty()]

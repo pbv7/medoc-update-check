@@ -1,11 +1,5 @@
 #Requires -Version 7.0
 
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-    'PSAvoidUsingWriteHost',
-    '',
-    Justification = 'Validation utility requires colored console output for validation results. Write-Host is appropriate for interactive validation reporting.'
-)]
-
 <#
 .SYNOPSIS
     Validates M.E.Doc Update Check configuration file without executing the monitoring script
@@ -41,6 +35,11 @@
     Use this before deploying to verify configuration is correct.
 #>
 
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingWriteHost',
+    '',
+    Justification = 'Validation utility requires colored console output for validation results. Write-Host is appropriate for interactive validation reporting.'
+)]
 param(
     [string]$ConfigPath,
     [switch]$Verbose
@@ -57,8 +56,8 @@ if (-not $ConfigPath) {
     $ConfigPath = Join-Path -Path (Join-Path -Path (Join-Path -Path $PSScriptRoot -ChildPath "..") -ChildPath "configs") -ChildPath "Config-$env:COMPUTERNAME.ps1"
 }
 
-# Normalize path
-$ConfigPath = [System.IO.Path]::GetFullPath($ConfigPath)
+# Normalize path. GetFullPath() would ignore Set-Location and use the folder PowerShell was started in
+$ConfigPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ConfigPath)
 
 if ($Verbose) {
     Write-Host "M.E.Doc Update Check - Configuration Validator" -ForegroundColor Cyan

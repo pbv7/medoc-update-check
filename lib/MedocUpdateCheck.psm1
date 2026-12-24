@@ -122,7 +122,7 @@ function Format-UpdateTelegramMessage {
             # SUCCESS case: Clean message (no flags shown)
             $durationStr = ""
             if ($UpdateResult.UpdateDuration) {
-                $minutes = [int]($UpdateResult.UpdateDuration / 60)
+                $minutes = [int][math]::Floor($UpdateResult.UpdateDuration / 60)
                 $seconds = $UpdateResult.UpdateDuration % 60
                 $durationStr = "`nDuration: $minutes min $seconds sec"
             }
@@ -411,10 +411,10 @@ function Test-UpdateState {
     $message = if ($bothMarkersPresent) {
         "Update completed successfully with both required markers"
     } else {
-        "Missing required markers: " + @(
+        "Missing required markers: " + (@(
             $markerResult.VersionConfirm ? $null : "Version confirmation"
             $markerResult.CompletionMarker ? $null : "Completion marker"
-        ) | Where-Object { $_ } | Join-String -Separator " and "
+        ) | Where-Object { $_ } | Join-String -Separator " and ")
     }
 
     return @{
@@ -488,7 +488,7 @@ function Find-UpdateLogFile {
     $classicPath = Join-Path $MedocLogsPath "update_$UpdateLogDate.log"
     if (Test-Path $classicPath) {
         try {
-            $content = Get-Content $classicPath -Encoding $Encoding -Raw
+            $content = Get-Content $classicPath -Encoding $Encoding -Raw -ErrorAction Stop
             # Check if this file contains the actual Upgrade operation (not just Розпакування)
             if ($content -match $upgradeOperationPattern) {
                 return @{ Status = "Found"; Path = $classicPath; Format = "classic" }
@@ -509,7 +509,7 @@ function Find-UpdateLogFile {
     # Step 3: Find the file containing the Upgrade phase operation
     foreach ($file in $newFormatFiles) {
         try {
-            $content = Get-Content $file.FullName -Encoding $Encoding -Raw
+            $content = Get-Content $file.FullName -Encoding $Encoding -Raw -ErrorAction Stop
             if ($content -match $upgradeOperationPattern) {
                 return @{ Status = "Found"; Path = $file.FullName; Format = "new" }
             }
@@ -606,7 +606,6 @@ function Test-UpdateOperationSuccess {
 
     if ($plannerLogPaths.Count -eq 0) {
         $errorMsg = "Planner log not found in $MedocLogsPath (expected Planner.log or Planner=PID_YYYY-MM-DD.log)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::PlannerLogMissing)
         Write-Error $errorMsg
         return @{
             Status  = "Error"
@@ -637,7 +636,6 @@ function Test-UpdateOperationSuccess {
             $errorMsg = "Error reading $plannerLogPath with encoding $EncodingCodePage : $_`n"
             $errorMsg += "$encodingTroubleshoot "
             $errorMsg += "Ensure the Planner log file is accessible and not locked by another process."
-            Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::EncodingError)
             Write-Error $errorMsg
             return @{
                 Status  = "Error"
@@ -709,7 +707,6 @@ function Test-UpdateOperationSuccess {
         $errorMsg = "Error reading update log during discovery for date $updateLogDate at $failedPath with encoding $EncodingCodePage : $errorDetails`n"
         $errorMsg += "$encodingTroubleshoot "
         $errorMsg += "Ensure update log file is accessible and not locked by another process."
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::EncodingError)
         Write-Error $errorMsg
         return @{
             Status  = "Error"
@@ -738,7 +735,6 @@ function Test-UpdateOperationSuccess {
         }
     } elseif ($logFileResult.Status -ne "Found") {
         $errorMsg = "Unexpected update log discovery status: $($logFileResult.Status)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::GeneralError)
         Write-Error $errorMsg
         return @{
             Status  = "Error"
@@ -755,12 +751,11 @@ function Test-UpdateOperationSuccess {
 
     # Read update log with encoding error handling
     try {
-        $updateLogLines = @(Get-Content $updateLogPath -Encoding $Encoding)
+        $updateLogLines = @(Get-Content $updateLogPath -Encoding $Encoding -ErrorAction Stop)
     } catch {
         $errorMsg = "Error reading update log $updateLogPath with encoding $EncodingCodePage : $_`n"
         $errorMsg += "$encodingTroubleshoot "
         $errorMsg += "Ensure update log file is accessible and not locked by another process."
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::EncodingError)
         Write-Error $errorMsg
         return @{
             Status  = "Error"
@@ -850,6 +845,11 @@ function Test-UpdateOperationSuccess {
 }
 
 function Invoke-EventLogSourceExists {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSUseSingularNouns',
+        '',
+        Justification = '"Exists" is a verb here, not a plural noun.'
+    )]
     param([string]$EventLogSource)
     [System.Diagnostics.EventLog]::SourceExists($EventLogSource)
 }
@@ -863,6 +863,11 @@ function Invoke-CreateEventLogSource {
 }
 
 function New-EventLogHandle {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSUseShouldProcessForStateChangingFunctions',
+        '',
+        Justification = 'Only creates an object in memory.'
+    )]
     param([string]$EventLogName)
     [System.Diagnostics.EventLog]::new($EventLogName)
 }
@@ -1063,7 +1068,14 @@ function Invoke-MedocUpdateCheck {
 
     try {
         # Helper: Build standardized outcome object
-        function New-OutcomeObject($Outcome, $EventId, [bool]$NotificationSent, $UpdateResult) {
+        function New-OutcomeObject {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+                'PSUseShouldProcessForStateChangingFunctions',
+                '',
+                Justification = 'Only creates an object in memory.'
+            )]
+            param($Outcome, $EventId, [bool]$NotificationSent, $UpdateResult)
+
             [pscustomobject]@{
                 Outcome          = $Outcome
                 EventId          = [int]$EventId
@@ -1071,11 +1083,14 @@ function Invoke-MedocUpdateCheck {
                 UpdateResult     = $UpdateResult
             }
         }
+        # Set first: every Event Log entry below uses it, config errors included
+        if (-not $Config.EventLogSource) { $Config.EventLogSource = "M.E.Doc Update Check" }
+
         # Validate required config keys
         $requiredKeys = @("ServerName", "MedocLogsPath", "BotToken", "ChatId")
     foreach ($key in $requiredKeys) {
         if (-not $Config.ContainsKey($key)) {
-            Write-EventLogEntry -Message "Missing required config key: $key" -EventType Error -EventId ([MedocEventId]::ConfigMissingKey)
+            Write-EventLogEntry -Message "Missing required config key: $key" -EventType Error -EventId ([MedocEventId]::ConfigMissingKey) -EventLogSource $Config.EventLogSource
             Write-Error "Missing required config key: $key"
             return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigMissingKey) -NotificationSent:$false -UpdateResult $null)
         }
@@ -1086,7 +1101,7 @@ function Invoke-MedocUpdateCheck {
     $serverNameResult = Test-ServerName -ServerName $Config.ServerName
     if (-not $serverNameResult.Valid) {
         $errorMsg = "Config error: $($serverNameResult.ErrorMessage)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue)
+        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue) -EventLogSource $Config.EventLogSource
         Write-Error $errorMsg
         return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigInvalidValue) -NotificationSent:$false -UpdateResult $null)
     }
@@ -1095,7 +1110,7 @@ function Invoke-MedocUpdateCheck {
     $logsPathResult = Test-MedocLogsPath -MedocLogsPath $Config.MedocLogsPath
     if (-not $logsPathResult.Valid) {
         $errorMsg = "Config error: $($logsPathResult.ErrorMessage)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue)
+        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue) -EventLogSource $Config.EventLogSource
         Write-Error $errorMsg
         return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigInvalidValue) -NotificationSent:$false -UpdateResult $null)
     }
@@ -1104,7 +1119,7 @@ function Invoke-MedocUpdateCheck {
     $botTokenResult = Test-BotToken -BotToken $Config.BotToken
     if (-not $botTokenResult.Valid) {
         $errorMsg = "Config error: $($botTokenResult.ErrorMessage)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue)
+        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue) -EventLogSource $Config.EventLogSource
         Write-Error $errorMsg
         return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigInvalidValue) -NotificationSent:$false -UpdateResult $null)
     }
@@ -1113,24 +1128,23 @@ function Invoke-MedocUpdateCheck {
     $chatIdResult = Test-ChatId -ChatId $Config.ChatId
     if (-not $chatIdResult.Valid) {
         $errorMsg = "Config error: $($chatIdResult.ErrorMessage)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue)
+        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue) -EventLogSource $Config.EventLogSource
         Write-Error $errorMsg
         return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigInvalidValue) -NotificationSent:$false -UpdateResult $null)
     }
 
     # Set defaults for optional config
     if (-not $Config.ContainsKey("EncodingCodePage")) { $Config.EncodingCodePage = $defaultCodePage }
-    if (-not $Config.ContainsKey("EventLogSource")) { $Config.EventLogSource = "M.E.Doc Update Check" }
 
     # EncodingCodePage validation: must be valid Windows codepage (with fallback to default)
     $encodingResult = Test-EncodingCodePage -EncodingCodePage $Config.EncodingCodePage -UseDefault
     if ($encodingResult.IsWarning) {
-        Write-EventLogEntry -Message $encodingResult.ErrorMessage -EventType Warning -EventId ([MedocEventId]::ConfigInvalidValue)
+        Write-EventLogEntry -Message $encodingResult.ErrorMessage -EventType Warning -EventId ([MedocEventId]::ConfigInvalidValue) -EventLogSource $Config.EventLogSource
         Write-Warning $encodingResult.ErrorMessage
         $Config.EncodingCodePage = $encodingResult.DefaultValue
     } elseif (-not $encodingResult.Valid) {
         $errorMsg = "Config error: $($encodingResult.ErrorMessage)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue)
+        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue) -EventLogSource $Config.EventLogSource
         Write-Error $errorMsg
         return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigInvalidValue) -NotificationSent:$false -UpdateResult $null)
     }
@@ -1158,7 +1172,7 @@ function Invoke-MedocUpdateCheck {
             } catch {
                 # Cannot create checkpoint directory = cannot persist state = blocking error
                 $errorMsg = "Failed to create checkpoint directory: $_"
-                Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::CheckpointDirCreationFailed)
+                Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::CheckpointDirCreationFailed) -EventLogSource $Config.EventLogSource
                 Write-Error $errorMsg
                 return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::CheckpointDirCreationFailed) -NotificationSent:$false -UpdateResult $null)
             }
@@ -1177,7 +1191,7 @@ function Invoke-MedocUpdateCheck {
             } catch {
                 # Cannot create checkpoint directory = cannot persist state = blocking error
                 $errorMsg = "Failed to create checkpoint directory: $_"
-                Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::CheckpointDirCreationFailed)
+                Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::CheckpointDirCreationFailed) -EventLogSource $Config.EventLogSource
                 Write-Error $errorMsg
                 return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::CheckpointDirCreationFailed) -NotificationSent:$false -UpdateResult $null)
             }
@@ -1189,7 +1203,7 @@ function Invoke-MedocUpdateCheck {
     # Verify M.E.Doc logs directory exists
     if (-not (Test-Path $Config.MedocLogsPath)) {
         $errorMsg = "M.E.Doc logs directory not found: $($Config.MedocLogsPath)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::LogsDirectoryMissing)
+        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::LogsDirectoryMissing) -EventLogSource $Config.EventLogSource
         Write-Error $errorMsg
         return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::LogsDirectoryMissing) -NotificationSent:$false -UpdateResult $null)
     }
@@ -1218,7 +1232,7 @@ function Invoke-MedocUpdateCheck {
 
     # Handle errors from Test-UpdateOperationSuccess
     if ($updateResult.Status -eq "Error") {
-        # Planner log missing or other file system error
+        # Planner log missing or other file system error. Test-UpdateOperationSuccess only returns it, so log it here
         $errorMsg = $updateResult.Message
         Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([int]$updateResult.ErrorId) -EventLogSource $Config.EventLogSource
         Write-Error $errorMsg
@@ -1287,7 +1301,7 @@ function Invoke-MedocUpdateCheck {
         # Catch-all for any unexpected exceptions in Invoke-MedocUpdateCheck
         $errorMsg = "Unexpected error during update check: $_"
         try {
-            Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::GeneralError)
+            Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::GeneralError) -EventLogSource $Config.EventLogSource
         } catch {
             # If Event Log fails, still report the error
             Write-Error $errorMsg

@@ -1,16 +1,5 @@
 #Requires -Version 7.0
 
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-    'PSAvoidUsingConvertToSecureStringWithPlainText',
-    '',
-    Justification = 'This is an interactive setup script. User credentials are entered as plaintext via CLI (unavoidable). ConvertTo-SecureString is used only to immediately encrypt credentials via CMS and save to disk. The plaintext exposure window is minimal (RAM only during setup execution).'
-)]
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-    'PSAvoidUsingWriteHost',
-    '',
-    Justification = 'Setup utility requires colored console output for status messages and user feedback. Write-Host is appropriate for interactive setup operations.'
-)]
-
 <#
 .SYNOPSIS
     Setup credentials for M.E.Doc Update Check (SYSTEM-compatible)
@@ -61,6 +50,16 @@
     - A certificate with any of these issues triggers automatic regeneration with proper warnings
 #>
 
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingConvertToSecureStringWithPlainText',
+    '',
+    Justification = 'This is an interactive setup script. User credentials are entered as plaintext via CLI (unavoidable). ConvertTo-SecureString is used only to immediately encrypt credentials via CMS and save to disk. The plaintext exposure window is minimal (RAM only during setup execution).'
+)]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingWriteHost',
+    '',
+    Justification = 'Setup utility requires colored console output for status messages and user feedback. Write-Host is appropriate for interactive setup operations.'
+)]
 param(
     [Parameter(Mandatory = $false)]
     [string]$BotToken,

@@ -101,10 +101,10 @@ function Test-BotToken {
     # Format: {1-10 digits}:{35+ alphanumeric/hyphen/underscore characters}
     # Example: 1234567890:ABCdeFGHijklMnoPQRstUVwxyz-_1234567890ABC
     if (-not ($BotToken -match '^\d{1,10}:[A-Za-z0-9_-]{35,}$')) {
-        $preview = $BotToken.Substring(0, [Math]::Min(20, $BotToken.Length))
+        # Never include any part of the value: this message goes to the console and the Event Log
         return @{
             Valid        = $false
-            ErrorMessage = "BotToken format invalid. Expected format: {botId}:{botToken} (e.g., 1234567890:ABCdeFGHijklMnoPQRstUVwxyz-_1234567890ABC). Got: $preview..."
+            ErrorMessage = "BotToken format invalid. Expected format: {botId}:{botToken} (e.g., 1234567890:ABCdeFGHijklMnoPQRstUVwxyz-_1234567890ABC). Got $($BotToken.Length) characters (value hidden)."
         }
     }
 

@@ -16,7 +16,7 @@ using module "..\lib\MedocUpdateCheck.psm1"
 #>
 
 BeforeAll {
-    $modulePath = Join-Path $PSScriptRoot ".." "lib" "MedocUpdateCheck.psm1"
+    $modulePath = Join-Path $PSScriptRoot "../lib/MedocUpdateCheck.psm1"
     Import-Module -Force $modulePath
     $script:testDataDir = Join-Path $PSScriptRoot "test-data"
     $script:tempDirectories = @()
@@ -386,6 +386,25 @@ Describe "Test-UpdateState - Orchestrator Function for Classification" {
 Describe "Format-UpdateTelegramMessage - Telegram Notification Formatting" {
 
     Context "Success message formatting" {
+        It "Should show <Seconds> seconds as '<Expected>'" -TestCases @(
+            @{ Seconds = 45; Expected = "Duration: 0 min 45 sec" }
+            @{ Seconds = 60; Expected = "Duration: 1 min 0 sec" }
+            @{ Seconds = 117; Expected = "Duration: 1 min 57 sec" }
+            @{ Seconds = 200; Expected = "Duration: 3 min 20 sec" }
+        ) {
+            $updateResult = @{
+                Status         = "Success"
+                Success        = $true
+                FromVersion    = "11.02.185"
+                ToVersion      = "11.02.186"
+                UpdateDuration = $Seconds
+            }
+
+            $message = Format-UpdateTelegramMessage -UpdateResult $updateResult -ServerName "TEST-SERVER" -CheckTime "23.10.2025 12:33:45"
+
+            $message | Should -Match ([regex]::Escape($Expected))
+        }
+
         It "Should format successful update message with exact template" {
             $logsDir = Join-Path $script:testDataDir "success-both-markers"
             $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
@@ -562,15 +581,12 @@ Describe "Write-EventLogEntry - Event Log Handling" {
                 } | Out-Null
 
                 Mock Invoke-EventLogSourceExists {
-                    param($EventLogSource)
                     $false
                 }
                 Mock Invoke-CreateEventLogSource {
-                    param($EventLogSource, $EventLogName)
                     $script:createdSource = $true
                 }
                 Mock New-EventLogHandle {
-                    param($EventLogName)
                     $eventLog
                 }
 
@@ -585,11 +601,9 @@ Describe "Write-EventLogEntry - Event Log Handling" {
                 # SKIP ON WINDOWS: Known Pester InModuleScope limitation causes ParameterBindingException
                 # See: TESTING.md section "Known Issues: Pester InModuleScope Mocking on Windows"
                 Mock Invoke-EventLogSourceExists {
-                    param($EventLogSource)
                     $false
                 }
                 Mock Invoke-CreateEventLogSource {
-                    param($EventLogSource, $EventLogName)
                     throw "Access denied"
                 }
 
@@ -603,11 +617,9 @@ Describe "Write-EventLogEntry - Event Log Handling" {
                 # SKIP ON WINDOWS: Known Pester InModuleScope limitation causes ParameterBindingException
                 # See: TESTING.md section "Known Issues: Pester InModuleScope Mocking on Windows"
                 Mock Invoke-EventLogSourceExists {
-                    param($EventLogSource)
                     $true
                 }
                 Mock New-EventLogHandle {
-                    param($EventLogName)
                     throw "No event log"
                 }
 
@@ -688,6 +700,36 @@ Describe "Error Handling and Edge Cases" {
             Mock -ModuleName MedocUpdateCheck -CommandName Get-Content -ParameterFilter { $Path -eq $plannerLogPath } -MockWith { throw "Encoding failed" }
 
             $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -ErrorAction SilentlyContinue
+
+            $result.Status | Should -Be "Error"
+            $result.ErrorId | Should -Be ([MedocEventId]::EncodingError)
+        }
+
+        It "Should report an unreadable <Name> as a read error, not as a failed update" -TestCases @(
+            @{ Name = "update_2025-10-23.log" }
+            @{ Name = "update=10001_2025-10-23.log" }
+        ) {
+            $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("MedocUpdateCheck_Test_{0}" -f ([System.Guid]::NewGuid().ToString('N')))
+            New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+            $script:tempDirectories += $tempDir
+            $sourceDir = Join-Path $script:testDataDir "success-both-markers"
+            $logPath = Join-Path $tempDir $Name
+            Copy-Item (Join-Path $sourceDir "Planner.log") $tempDir
+            Copy-Item (Join-Path $sourceDir "update_2025-10-23.log") $logPath
+
+            # Make the file unreadable: a lock on Windows, file permissions elsewhere
+            $lock = $null
+            if ($IsWindows) {
+                $lock = [System.IO.File]::Open($logPath, 'Open', 'Read', 'None')
+            } else {
+                chmod 000 $logPath
+            }
+
+            try {
+                $result = Test-UpdateOperationSuccess -MedocLogsPath $tempDir -ErrorAction SilentlyContinue
+            } finally {
+                if ($lock) { $lock.Dispose() } else { chmod 600 $logPath }
+            }
 
             $result.Status | Should -Be "Error"
             $result.ErrorId | Should -Be ([MedocEventId]::EncodingError)
@@ -1302,6 +1344,43 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
         }
     }
 
+    Context "Event Log entries" {
+        BeforeEach {
+            $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("MedocUpdateCheck_Test_{0}" -f ([System.Guid]::NewGuid().ToString('N')))
+            New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+            $script:tempDirectories += $tempDir
+            $script:eventLogConfig = @{
+                ServerName     = "TEST-SERVER"
+                MedocLogsPath  = $tempDir
+                BotToken       = "123456789:ABCDEFGHijklmnopqrstuvwxyz123456789"
+                ChatId         = "12345"
+                LastRunFile    = Join-Path $tempDir "checkpoint.txt"
+                EventLogSource = "Custom Source"
+            }
+            Mock -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -MockWith { }
+        }
+
+        It "Should log a missing Planner log only once" {
+            $result = Invoke-MedocUpdateCheck -Config $script:eventLogConfig -ErrorAction SilentlyContinue
+
+            $result.EventId | Should -Be ([MedocEventId]::PlannerLogMissing)
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -Times 1 -Exactly
+        }
+
+        It "Should use the custom source when <Name>" -TestCases @(
+            @{ Name = "a key is missing"; Key = "ChatId"; Value = $null }
+            @{ Name = "a value is invalid"; Key = "ChatId"; Value = "not-a-number" }
+            @{ Name = "the code page falls back to the default"; Key = "EncodingCodePage"; Value = 9999 }
+        ) {
+            if ($null -eq $Value) { $script:eventLogConfig.Remove($Key) } else { $script:eventLogConfig[$Key] = $Value }
+
+            Invoke-MedocUpdateCheck -Config $script:eventLogConfig -ErrorAction SilentlyContinue -WarningAction SilentlyContinue | Out-Null
+
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -ParameterFilter { $EventLogSource -eq "Custom Source" }
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -Times 0 -Exactly -ParameterFilter { $EventLogSource -ne "Custom Source" }
+        }
+    }
+
     Context "Recovery after a Telegram outage" {
         It "Should report the update on the next run if sending failed" {
             $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("MedocUpdateCheck_Test_{0}" -f ([System.Guid]::NewGuid().ToString('N')))
@@ -1383,15 +1462,12 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
             }
 
             Mock -ModuleName MedocUpdateCheck -CommandName Test-UpdateOperationSuccess -MockWith {
-                param($MedocLogsPath, $SinceTime, $EncodingCodePage)
                 & $script:createUpdateResult -Status "Success"
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Format-UpdateTelegramMessage -MockWith {
-                param($UpdateResult, $ServerName, $CheckTime)
                 "telegram"
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Format-UpdateEventLogMessage -MockWith {
-                param($UpdateResult, $ServerName, $CheckTime)
                 "event"
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -MockWith { }
@@ -1403,7 +1479,6 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should send Telegram message when check succeeds" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 $script:restCallCount++ | Out-Null
                 @{ ok = $true }
             }
@@ -1418,7 +1493,6 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should treat Telegram API errors as failures" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 @{ ok = $false; description = "Forbidden" }
             }
 
@@ -1432,7 +1506,6 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should handle Telegram send exceptions" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 $script:restCallCount++ | Out-Null
                 throw "Network failure"
             }
@@ -1448,7 +1521,6 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should retry when Telegram cannot be reached and then succeed" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 $script:restCallCount++ | Out-Null
                 if ($script:restCallCount -lt 3) { throw "Network failure" }
                 @{ ok = $true }
@@ -1486,12 +1558,10 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should report checkpoint write errors after the message is sent" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 $script:restCallCount++ | Out-Null
                 @{ ok = $true }
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Set-Content -MockWith {
-                param($Path, $Value)
                 throw "Disk full"
             }
 
@@ -1505,11 +1575,9 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should map marker failures to UpdateFailed outcome" {
             Mock -ModuleName MedocUpdateCheck -CommandName Test-UpdateOperationSuccess -MockWith {
-                param($MedocLogsPath, $SinceTime, $EncodingCodePage)
                 & $script:createUpdateResult -Status "Failed"
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 @{ ok = $true }
             }
 
@@ -1537,7 +1605,6 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
                 $ItemType -eq 'Directory' -and $Path -match 'MedocUpdateCheck' -and $Path -match 'checkpoints'
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Test-UpdateOperationSuccess {
-                param($MedocLogsPath, $SinceTime, $EncodingCodePage)
                 throw "Should not be called"
             }
 
@@ -1873,6 +1940,16 @@ Describe "Test-UpdateState - Marker Classification Logic" {
 
             # Completion marker missing means operation not found
             $result.Status | Should -Be "Failed"
+        }
+
+        It "Should name both markers when both are missing" {
+            $updateLogPath = Join-Path $script:testDataDir "success-both-markers/update_2025-10-23.log"
+            $logContent = Get-Content -Path $updateLogPath -Raw -Encoding 'Windows-1251'
+            $logContent = $logContent -replace 'Версія програми', 'Removed' -replace 'Завершення роботи, операція "Оновлення"', 'Removed'
+
+            $result = Test-UpdateState -UpdateLogContent $logContent -TargetVersion "186"
+
+            $result.Message | Should -Be "Missing required markers: Version confirmation and Completion marker"
         }
     }
 

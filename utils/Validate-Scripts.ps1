@@ -1,10 +1,5 @@
 #!/usr/bin/env pwsh
-
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-    'PSAvoidUsingWriteHost',
-    '',
-    Justification = 'Validation utility requires colored console output for validation results. Write-Host is appropriate for interactive validation reporting.'
-)]
+#Requires -Version 7.0
 
 <#
 .SYNOPSIS
@@ -26,7 +21,8 @@
 
 .PARAMETER ExcludePattern
     Additional exclude patterns (comma-separated) for files to skip.
-    Default: .git, node_modules
+    Compared with the path inside the project, for example /lib/file.ps1.
+    The .git and node_modules folders are always skipped.
 
 .EXAMPLE
     ./Validate-Scripts.ps1
@@ -46,8 +42,11 @@
     # Shows detailed output including AST types and analyzer details
 #>
 
-#Requires -Version 7.0
-
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingWriteHost',
+    '',
+    Justification = 'Validation utility requires colored console output for validation results. Write-Host is appropriate for interactive validation reporting.'
+)]
 param(
     [switch]$Verbose,
     [switch]$SkipAnalyzer,
@@ -91,11 +90,12 @@ Write-Host "Scanning for PowerShell scripts..." -ForegroundColor Cyan
 $scriptFiles = @(
     Get-ChildItem -Path $scriptRoot -Include "*.ps1", "*.psm1" -Recurse |
     Where-Object {
-        $fullPath = $_.FullName
-        # Check exclusion patterns
-        $excluded = $false
-        foreach ($pattern in $allExclusions) {
-            if ($fullPath -match [regex]::Escape($pattern) -or $fullPath -match $pattern) {
+        # Look only at the path inside the project: the folders above it must not exclude anything
+        $projectPath = [System.IO.Path]::DirectorySeparatorChar + [System.IO.Path]::GetRelativePath($scriptRoot, $_.FullName)
+        $folders = $projectPath -split '[\\/]'
+        $excluded = @($defaultExclusions | Where-Object { $_ -in $folders }).Count -gt 0
+        foreach ($pattern in $ExcludePattern) {
+            if ($projectPath -match [regex]::Escape($pattern) -or $projectPath -match $pattern) {
                 $excluded = $true
                 break
             }

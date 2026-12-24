@@ -1,11 +1,5 @@
 #Requires -Version 7.0
 
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-    'PSAvoidUsingWriteHost',
-    '',
-    Justification = 'Test runner is a CLI utility that requires colored console output for readability. Write-Host is appropriate for interactive test result reporting.'
-)]
-
 <#
 .SYNOPSIS
     Quick test runner for M.E.Doc Update Check project
@@ -45,6 +39,11 @@
     Coverage parameter requires Pester 5.0+
 #>
 
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingWriteHost',
+    '',
+    Justification = 'Test runner is a CLI utility that requires colored console output for readability. Write-Host is appropriate for interactive test result reporting.'
+)]
 param(
     [switch]$Verbose,
     [string]$Filter,
@@ -137,7 +136,7 @@ if ($Coverage) {
     }
 
     if ($Verbose) {
-        $pesterParams["Verbose"] = $true
+        $pesterParams["Output"] = "Detailed"
     }
 
     if ($Filter) {

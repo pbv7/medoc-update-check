@@ -1,5 +1,6 @@
 #!/usr/bin/env pwsh
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
 Add regex patterns interactively to cleanup-patterns.txt and apply them iteratively.
@@ -154,6 +155,12 @@ SEE ALSO:
 - patterns/cleanup-patterns.txt - Pattern library with explanations
 
 #>
+
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingWriteHost',
+    '',
+    Justification = 'Developer utility requires colored console output for interactive use.'
+)]
 param(
     [Parameter(Mandatory = $true)]
     [ValidateNotNullOrEmpty()]
@@ -256,7 +263,8 @@ if ($SkipStats) {
             $p
         }
         catch {
-            # Skip invalid patterns silently in skip-stats mode
+            # Skip invalid patterns in skip-stats mode
+            Write-Verbose "Skipping invalid pattern: $p"
         }
     })
 

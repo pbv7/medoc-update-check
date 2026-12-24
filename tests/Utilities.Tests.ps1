@@ -418,10 +418,34 @@ Describe "Setup-ScheduledTask.ps1 - Task Scheduler Integration" {
                     throw "Failed to create scheduled task: Access Denied"
                 }
                 catch {
-                    Write-Error $_
+                    Write-Error $_ -ErrorAction Stop
                 }
             } | Should -Throw
         }
+    }
+}
+
+Describe "Validate-Config.ps1 - Configuration Validation" {
+    It "Should find a config by a path relative to the current PowerShell folder" {
+        $configDir = Join-Path $script:testTempDir "relative-config"
+        New-Item -ItemType Directory -Path $configDir -Force | Out-Null
+        Set-Content -Path (Join-Path $configDir "Config-TEST.ps1") -Value @"
+`$config = @{
+    ServerName    = "TEST-SERVER"
+    MedocLogsPath = "$configDir"
+    BotToken      = "123456789:ABCDEFGHijklmnopqrstuvwxyz123456789"
+    ChatId        = "12345"
+}
+"@
+
+        Push-Location $configDir
+        try {
+            $output = & (Join-Path $script:utilsDir "Validate-Config.ps1") -ConfigPath "./Config-TEST.ps1" 6>&1 | Out-String
+        } finally {
+            Pop-Location
+        }
+
+        $output | Should -Match "validation passed"
     }
 }
 
@@ -443,6 +467,23 @@ Describe "Validate-Scripts.ps1 - PowerShell Syntax Validation" {
             ".git\file.ps1" -match $excludePattern | Should -Be $true
             "node_modules\file.ps1" -match $excludePattern | Should -Be $true
             "lib\file.ps1" -match $excludePattern | Should -Be $false
+        }
+
+        It "Should check scripts when the project is inside a folder named git" {
+            $projectDir = Join-Path $script:testTempDir "git/project"
+            foreach ($folder in "utils", "lib", "archive", "node_modules") {
+                New-Item -ItemType Directory -Path (Join-Path $projectDir $folder) -Force | Out-Null
+                Set-Content -Path (Join-Path $projectDir "$folder/sample.ps1") -Value "Get-Date"
+            }
+            $validator = Join-Path $projectDir "utils/Validate-Scripts.ps1"
+            Copy-Item (Join-Path $script:utilsDir "Validate-Scripts.ps1") $validator
+
+            # utils (2 files), lib and archive are checked, node_modules is not
+            $output = & $validator -SkipAnalyzer 6>&1 | Out-String
+            $output | Should -Match "Found 4 script\(s\)"
+
+            $output = & $validator -SkipAnalyzer -ExcludePattern '[\\/]archive[\\/]' 6>&1 | Out-String
+            $output | Should -Match "Found 3 script\(s\)"
         }
 
         It "Should process .ps1 and .psm1 files" {
@@ -539,10 +580,10 @@ $config = @{
                 $ast = [System.Management.Automation.Language.Parser]::ParseInput(
                     $validScript, [ref]$null, [ref]$null)
                 if ($null -eq $ast) {
-                    Write-Host "❌ Syntax error"
+                    Write-Verbose "❌ Syntax error"
                 }
                 else {
-                    Write-Host "✓ Valid"
+                    Write-Verbose "✓ Valid"
                 }
             } | Should -Not -Throw
         }
@@ -552,7 +593,7 @@ $config = @{
             $passedCount = 5
             $failedCount = 0
 
-            Write-Host "Validation Summary: Passed: $passedCount, Failed: $failedCount"
+            Write-Verbose "Validation Summary: Passed: $passedCount, Failed: $failedCount"
 
             $passedCount | Should -Be 5
             $failedCount | Should -Be 0
@@ -563,8 +604,8 @@ $config = @{
             $failedScripts = @()  # No failures in this test
 
             if ($failedScripts.Count -gt 0) {
-                Write-Host "Failed Scripts:"
-                $failedScripts | ForEach-Object { Write-Host "  - $_" }
+                Write-Verbose "Failed Scripts:"
+                $failedScripts | ForEach-Object { Write-Verbose "  - $_" }
             }
 
             $failedScripts.Count | Should -Be 0
@@ -626,6 +667,17 @@ Describe "Utility Suite - Integration Check" {
         }
     }
 
+    It "Should show help for every script" {
+        $scripts = @(Get-Item (Join-Path $script:projectRoot "Run.ps1"), (Join-Path $script:testDir "Run-Tests.ps1")) +
+            @(Get-ChildItem -Path $script:utilsDir, (Join-Path $script:projectRoot "tools/dev") -Filter "*.ps1") +
+            @(Get-Item (Join-Path $script:configDir "Config.template.ps1"))
+
+        # Without valid help, Get-Help returns only the syntax and no description
+        $withoutHelp = $scripts | Where-Object { -not (Get-Help $_.FullName).Description } | ForEach-Object Name
+
+        $withoutHelp | Should -BeNullOrEmpty
+    }
+
     It "Should have all utilities in correct location" {
         $utilsDir = Join-Path $script:projectRoot "utils"
         Test-Path $utilsDir | Should -Be $true
@@ -673,6 +725,12 @@ Describe "ConfigValidation.psm1 - Shared Validation Functions" {
             $result = Test-BotToken -BotToken "123456789ABCdeFGHijklMnoPQRstUVwxyz"
             $result.Valid | Should -Be $false
             $result.ErrorMessage | Should -Match "format invalid"
+        }
+
+        It "Should not show any part of a malformed bot token" {
+            $result = Test-BotToken -BotToken "987654321FAKETOKENforTESTS"
+            $result.Valid | Should -Be $false
+            $result.ErrorMessage | Should -Not -Match "987654321|FAKETOKEN"
         }
 
         It "Should reject bot token with invalid characters" {
