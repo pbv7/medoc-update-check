@@ -70,7 +70,7 @@ documentation from becoming stale.
 - **Test Count:** Run `./tests/Run-Tests.ps1` to verify test coverage
   (output shows "Tests Passed: X")
 - **Module Size:** Check with
-  `(Get-Content ./lib/MedocUpdateCheck.psm1 | Measure-Object -Line).Lines`
+  `(Get-Content ./lib/MedocUpdateCheck.psm1).Count`
 - **Pester Version:** Check with
   `Import-Module Pester -PassThru | Select-Object Version`
 - **Total Files:** List with
@@ -169,7 +169,7 @@ TESTING.md lines CCC-DDD show the quick reference.
 See the `MedocEventId` enum definition in lib/MedocUpdateCheck.psm1.
 Uses .NET EventLog class in the `Write-EventLogEntry` function.
 Update the outcome switch statement in `Invoke-MedocUpdateCheck`.
-See the "Event ID Quick Reference" section in TESTING.md.
+See the "Event ID Reference" section in SECURITY.md.
 ```
 
 ### Why
@@ -306,11 +306,11 @@ Before submitting ANY documentation changes (additions, modifications, or fixes)
 
 ### Technical Quality Check
 
-- [ ] Verify markdown linting passes (`npx markdownlint-cli2 *.md`)
+- [ ] Verify markdown linting passes (`npx markdownlint-cli2 "**/*.md"`)
 - [ ] Check for duplicate headings (MD024)
-- [ ] Verify proper heading hierarchy (MD025/MD026)
+- [ ] Verify proper heading hierarchy (MD001) and one H1 per file (MD025)
 - [ ] Ensure blank lines before lists (MD032)
-- [ ] Confirm fenced code blocks have language identifiers (MD031/MD040)
+- [ ] Confirm fenced code blocks have language identifiers (MD040) and blank lines around them (MD031)
 - [ ] No orphaned references (links to non-existent sections)
 - [ ] Update Table of Contents if section structure changed
 
@@ -367,7 +367,7 @@ configuration?"
 1. **Authors**: Reference README.md#authors, never copy to other files
 2. **License**: Reference LICENSE file, never copy legal text
 3. **Versions**: Use `git tag` commands, never hardcode version numbers
-4. **Event IDs**: Use TESTING.md as authoritative table, other files reference or extract
+4. **Event IDs**: The `MedocEventId` enum is the source, SECURITY.md has the reference table
 5. **Event Log Queries**: Keep comprehensive examples in TESTING.md only
 6. **Test Information**: Use command-based references, not hardcoded counts
 
@@ -387,21 +387,14 @@ foreach ($id in $eventIds) {
         | Measure-Object).Count
     $securityMatches = (Get-Content SECURITY.md | Select-String $id `
         | Measure-Object).Count
-    Write-Host "Event ID $id - README: $readmeMatches, " +
-               "TESTING: $testingMatches, SECURITY: $securityMatches"
+    Write-Host "Event ID $id - README: $readmeMatches, TESTING: $testingMatches, SECURITY: $securityMatches"
 }
 
-# 2. Markdown link validation
-Write-Host "Checking markdown links..."
-$links = Get-Content *.md | Select-String '\[.*\]\(.*\)' -AllMatches `
-    | ForEach-Object { $_.Matches }
-foreach ($link in $links) {
-    Write-Host "Link found: $($link.Value)"
-}
+# 2. Links: check by hand that each changed link opens the right section
 
 # 3. Hardcoded value check
 Write-Host "Checking for hardcoded metrics..."
-Get-Content *.md | Select-String '(74 tests|265 lines|test count|total tests)' `
+Get-Content *.md | Select-String '\b\d+\+? (tests|test cases|lines)\b' `
     -IgnoreCase
 ```
 

@@ -30,7 +30,7 @@ When accomplishing a task, agents should consider tools in this order:
 
 - `Install-Module` (PowerShell modules)
 - `npm install -g` (global node packages)
-- `pipx` / `uvx` (Python tools)
+- `pipx` (Python tools)
 - **MUST ask user permission first**
 
 ## Tool Availability Decision Matrix
@@ -108,7 +108,7 @@ When accomplishing a task, agents should consider tools in this order:
 **npx (Node Package Executor):**
 
 - Use for: Markdown linting validation
-- How: `npx markdownlint-cli2 *.md`
+- How: `npx markdownlint-cli2 "**/*.md"`
 - Advantage: No installation, always latest version
 - When: Before committing changes
 
@@ -204,7 +204,7 @@ Why: Project-tested, no external dependencies
 
 ```text
 Task: Validate markdown before commit
-Use: npx markdownlint-cli2 *.md
+Use: npx markdownlint-cli2 "**/*.md"
 Why: No installation, always latest, removes local bloat
 ```
 
@@ -375,7 +375,7 @@ branch.
 3. **Commit with meaningful message:**
 
    ```text
-   Add feature description
+   feat(scope): add feature description
 
    - What was changed
    - Why it was changed
@@ -398,7 +398,7 @@ branch.
 6. **All tests must pass before merge:**
 
    - All tests passing (verify with: `./tests/Run-Tests.ps1`)
-   - No PSScriptAnalyzer issues
+   - No PSScriptAnalyzer errors
    - Markdown validation passing
    - No merge conflicts
 
@@ -487,18 +487,11 @@ This project uses GitHub Actions markdown linting. Common issues and fixes:
 
 **Auto-fix:** Add blank line before every `##`, `###`, etc.
 
-### MD031: Code Fence Language
+### MD031: Blank Lines Around Code Blocks
 
-**Issue:** Fenced code block missing language identifier
+**Issue:** Missing blank line before or after a fenced code block
 
-**Auto-fix:** Always include language after backticks:
-
-- `powershell` for PowerShell
-- `bash` for shell scripts
-- `markdown` for markdown examples
-- `json` for JSON files
-- `yaml` for YAML files
-- `text` if truly language-agnostic
+**Auto-fix:** Add blank lines around the block.
 
 ### MD032: List Spacing
 
@@ -508,9 +501,10 @@ This project uses GitHub Actions markdown linting. Common issues and fixes:
 
 ### MD040: Fenced Code Language
 
-**Issue:** Code fence missing language (stricter version of MD031)
+**Issue:** Fenced code block missing language identifier
 
-**Auto-fix:** Same as MD031 above.
+**Auto-fix:** Always include language after backticks: `powershell`, `bash`, `markdown`, `json`, `yaml`, or `text` if no language
+fits.
 
 ### MD013: Line Length
 
@@ -546,7 +540,7 @@ different tools and environments.
    - **Descriptions:** Break after punctuation or logical clause boundaries
    - **Code in markdown:** Keep on single line (exception to length rule)
 
-**Before committing:** Run `npx markdownlint-cli2 *.md` and fix any MD013 violations in your
+**Before committing:** Run `npx markdownlint-cli2 "**/*.md"` and fix any MD013 violations in your
 changes.
 
 ## Agent Interaction Guidelines
@@ -566,7 +560,7 @@ changes.
 **No need to ask for:**
 
 - Adding functions to `lib/MedocUpdateCheck.psm1`
-- Creating new test files in `tests/`
+- Creating new test files in `tests/` (also add them to `$testFiles` in `tests/Run-Tests.ps1`)
 - Adding documentation files
 - Creating feature branches
 - Running `./tests/Run-Tests.ps1` to validate work

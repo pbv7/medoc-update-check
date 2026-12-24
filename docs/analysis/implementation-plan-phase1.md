@@ -24,12 +24,13 @@ Summary of the refactor from a 3-flag model to the 2-marker model used in code a
 ## Core Function Behavior
 
 - **Test-UpdateOperationSuccess**
-  - Detects update trigger in Planner.log (4-digit year).
+  - Detects update trigger in the Planner logs (`Planner.log`, 4-digit year, or `Planner=PID_YYYY-MM-DD.log`, 2-digit year).
+    The newest trigger wins.
   - Reads corresponding update log via `Find-UpdateLogFile` (`update_YYYY-MM-DD.log` or multi-phase `update=PID_YYYY-MM-DD.log`, 2-digit year).
   - Uses `Test-UpdateState` to classify:
     - Success: both markers present.
     - Failed: missing version marker, missing completion marker, or missing update log (both naming formats checked).
-    - NoUpdate: no update trigger in Planner.log.
+    - NoUpdate: no update trigger in the Planner logs.
   - Return shape includes: Status, ErrorId, Success (bool), versions, timestamps, MarkerVersionConfirm, MarkerCompletionMarker, OperationFound, Reason.
 
 - **Format-UpdateTelegramMessage / Format-UpdateEventLogMessage**
@@ -40,6 +41,7 @@ Summary of the refactor from a 3-flag model to the 2-marker model used in code a
     - Success → 1000
     - NoUpdate → 1001
     - Failed (validation) → 1302
+    - Failed (no update log) → 1201
     - Errors (config/fs/encoding/telegram) → respective ranges
 
 ## What Changed from 3-Flag Model

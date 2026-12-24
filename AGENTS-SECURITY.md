@@ -58,7 +58,6 @@ as SYSTEM user.
 - Encrypted with self-signed certificate in LocalMachine\My store (readable by SYSTEM user)
 - Certificate: 5-year validity, NonExportable RSA-2048 key
 - Config files load credentials using `utils/Get-TelegramCredentials.ps1`
-- Document in `Config.template.ps1` as placeholders only
 - Use GitHub Secrets for CI/CD
 
 ## Certificate Validation for Upgrades
@@ -72,7 +71,7 @@ When `Setup-Credentials.ps1` runs, it validates existing certificates meet CMS r
 
 ### Check 2: Private Key Accessibility
 
-- If private key not accessible: regenerate
+- If reading the private key fails: regenerate
 - Required for decryption with `Unprotect-CmsMessage`
 
 ### Check 3: Document Encryption EKU (1.3.6.1.4.1.311.80.1)
@@ -91,18 +90,19 @@ When `Setup-Credentials.ps1` runs, it validates existing certificates meet CMS r
 
 Old certificates generated without proper CMS requirements will cause `Protect-CmsMessage`
 to fail at runtime with: "The certificate is not valid for encryption." The validation
-detects this silently before encryption and automatically regenerates the certificate.
+detects this before encryption, prints a warning and regenerates the certificate.
 
 ## Hybrid ServerName Handling
 
-- Auto-detect from `$env:MEDOC_SERVER_NAME` if set, else fall back to `$env:COMPUTERNAME`
-- Allow explicit override in config: `$serverName = "MY_SERVER_NAME"`
+- An explicit `$serverName = "MY_SERVER_NAME"` in the config wins
+- Otherwise `$env:MEDOC_SERVER_NAME` if set, else `$env:COMPUTERNAME`
 - Never hardcode server names in code
 
 ## Code Security
 
 - **No eval or dynamic code execution** without validation
-- **Always use strict mode:** `Set-StrictMode -Version Latest`
+- **Strict mode:** Use `Set-StrictMode -Version Latest` in new standalone scripts. The core module does not use it, because it
+  reads hashtable keys that may be absent
 - **Validate inputs:** Check file paths, server names, message content
 - **Error messages:** Don't expose full paths or sensitive info in error logs
 - **Dependencies:** Only use built-in PowerShell modules (no external NuGet packages)

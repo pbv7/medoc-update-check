@@ -6,8 +6,8 @@
 
 ### Why PowerShell 7+?
 
-1. **Security**: PowerShell 5.1 reached end-of-support in 2019. No more security updates.
-2. **Maintenance**: Microsoft actively maintains only PowerShell 7+
+1. **Compatibility**: The scripts use PowerShell 7 syntax and do not run in Windows PowerShell 5.1
+2. **Maintenance**: New PowerShell features go only into PowerShell 7+
 3. **Best Practices**: Enforces modern security patterns (CMS encryption, secure credential handling)
 4. **Performance**: Faster startup and execution times
 
@@ -37,7 +37,7 @@ Get-WinEvent -FilterHashtable @{
 } -MaxEvents 10
 ```
 
-See [TESTING.md - PowerShell 7+ Event Log Cmdlet Changes](TESTING.md#powershell-7-event-log-cmdlet-changes) for comprehensive examples.
+See [TESTING.md - Get-WinEvent Examples](TESTING.md#get-winevent-examples) for comprehensive examples.
 
 ---
 
@@ -174,16 +174,17 @@ assumed.
 
 ### Certificate Lifecycle Management
 
-The `Setup-Credentials.ps1` script automatically manages certificate lifecycle to ensure credentials remain accessible:
+`Setup-Credentials.ps1` checks the certificate and replaces it when needed. Scheduled runs only decrypt the credentials: they
+never check or renew the certificate.
 
 **Certificate Validation Checks:**
 
-When credentials are loaded or setup is run, the script validates the certificate meets these CMS requirements:
+When an administrator runs `Setup-Credentials.ps1`, the script checks these requirements:
 
 1. **Not Expired** - Certificate must have a valid NotAfter date
 2. **Not Expiring Soon** - Certificates expiring within 30 days trigger automatic renewal
 3. **Has Document Encryption EKU** - Extended Key Usage OID: `1.3.6.1.4.1.311.80.1` (required by CMS standard)
-4. **Has KeyEncipherment Usage** - Key usage flag must include both `DataEncipherment` AND `KeyEncipherment` (required for decryption)
+4. **Has KeyEncipherment Usage** - Key usage must include `KeyEncipherment` (new certificates also get `DataEncipherment`)
 
 **Automatic Regeneration Scenarios:**
 
@@ -192,26 +193,21 @@ If any check fails, `Setup-Credentials.ps1` automatically regenerates a new cert
 - **When:** Expiring soon (<30 days), missing EKU, missing KeyEncipherment, or inaccessible private key
 - **How:** New self-signed certificate created in `Cert:\LocalMachine\My` with proper CMS extensions
 - **Why:** Old certificates from v1.x releases may lack proper EKU/KeyEncipherment. Rather than fail silently, the script detects and fixes this automatically
-- **Result:** New certificate has 5-year validity, encrypted credentials continue working seamlessly
+- **Result:** New certificate has 5-year validity, and the credentials you enter are encrypted with it
 
 **Example Output During Regeneration:**
 
 ```text
-⚠️  Existing certificate doesn't meet CMS encryption requirements
-    Missing:
-      • Document Encryption EKU (1.3.6.1.4.1.311.80.1)
-      • KeyEncipherment key usage
-
-Regenerating certificate with proper CMS requirements...
-✓ New certificate created (valid 5 years)
+WARNING: Existing certificate doesn't meet CMS encryption requirements (missing: Document Encryption EKU (1.3.6.1.4.1.311.80.1), KeyEncipherment key usage). Creating new certificate...
+✓ Created new certificate (Thumbprint: <THUMBPRINT>)
+  Valid until: <DATE>
 ```
 
 **For Administrators:**
 
-- No manual intervention required - certificates are managed automatically
-- The script logs which certificates were regenerated and why
+- Re-run `Setup-Credentials.ps1` before the certificate expires and enter the bot token and chat ID again
+- The script prints why it replaced a certificate
 - If you see regeneration messages, it's expected behavior during upgrades (v1.x → v2.0+)
-- Regeneration happens silently in non-interactive mode (no popups in Task Scheduler)
 
 ---
 
@@ -240,7 +236,7 @@ This project currently supports running scheduled tasks as **SYSTEM user** (the 
 - ✅ No credential rotation needed (SYSTEM account is persistent)
 - ✅ Certificate encryption provides per-machine credential isolation
 - ✅ Credentials stored securely in LocalMachine certificate store (readable by SYSTEM)
-- ⚠️ Cannot access network shares (no domain credentials available to SYSTEM)
+- ⚠️ No access to network shares by default (in a domain, SYSTEM connects as the computer account, which needs its own permissions)
 - ⚠️ Broadest privilege scope on local machine
 
 **Credentials required:** None at Task Scheduler level (machine context)
@@ -299,12 +295,13 @@ Set `$env:MEDOC_SERVER_NAME` before running the script
 
 ```powershell
 # Running from central location for multiple servers
+# Each server needs its own config, because MedocLogsPath is different
 $env:MEDOC_SERVER_NAME = "MY-MEDOC-SERVER"
-& "\\central\share\MedocUpdate\Run.ps1" -ConfigPath ".\configs\Config.ps1"
+& "\\central\share\MedocUpdate\Run.ps1" -ConfigPath ".\configs\Config-Server1.ps1"
 
 # Later, for different server:
 $env:MEDOC_SERVER_NAME = "MEDOC-SRV02"
-& "\\central\share\MedocUpdate\Run.ps1" -ConfigPath ".\configs\Config.ps1"
+& "\\central\share\MedocUpdate\Run.ps1" -ConfigPath ".\configs\Config-Server2.ps1"
 ```
 
 **Best for:**
@@ -340,7 +337,7 @@ $serverName = "CustomName-Office1"
 
 **Summary:**
 
-- **Default:** Auto-detects from `$env:MEDOC_SERVER_NAME` → `$env:COMPUTERNAME`
+- **Default:** Auto-detects from `$env:MEDOC_SERVER_NAME` → `$env:COMPUTERNAME` (an explicit `$serverName` wins over both)
 - **Use env var:** When monitoring multiple servers from one location
 - **Override:** Only when auto-detection doesn't fit your setup
 
@@ -366,7 +363,7 @@ M.E.Doc is Ukrainian enterprise accounting software. Its log files use Windows-1
 
 **For Production Use:**
 
-- Log files are read automatically with default PowerShell encoding (handles Windows-1251 correctly)
+- Log files are read with the `EncodingCodePage` from the config (default: 1251)
 - No special configuration needed if logs are in Windows-1251
 
 **For Testing:**
@@ -377,7 +374,7 @@ M.E.Doc is Ukrainian enterprise accounting software. Its log files use Windows-1
 **For Custom Development:**
 
 - When creating test files or log samples, ensure Windows-1251 encoding
-- When modifying scripts that read logs, use default encoding (not UTF-8 forced)
+- When modifying scripts that read logs, pass the encoding explicitly (`-Encoding 1251`): the PowerShell 7 default is UTF-8
 
 ### Checking File Encoding
 
@@ -386,20 +383,19 @@ M.E.Doc is Ukrainian enterprise accounting software. Its log files use Windows-1
 ```powershell
 # Check if file is Windows-1251
 $file = "log.txt"
-$content = Get-Content -Path $file -Encoding Default
+Get-Content -Path $file -Encoding 1251 -TotalCount 5
 # If Cyrillic text displays correctly → encoding is correct
 
 # Check with BOM/encoding info (PowerShell 7+)
-$content = Get-Content -Path $file -Encoding UTF8
+Get-Content -Path $file -Encoding UTF8 -TotalCount 5
 # If Cyrillic text looks broken → file is NOT UTF-8 (probably Windows-1251)
 ```
 
 **On Linux/Mac (if testing):**
 
 ```bash
-# Check encoding
+# Check encoding (file cannot name Windows-1251; it prints "ISO-8859 text" or similar)
 file log.txt
-# Output example: "...Windows-1251..."
 
 # Convert to Windows-1251
 iconv -f UTF-8 -t WINDOWS-1251 input.txt > output.txt
@@ -417,7 +413,7 @@ If you create test data in UTF-8 and need to convert:
 vim test-data.txt
 
 # Step 2: Convert to Windows-1251
-iconv -f UTF-8 -t WINDOWS-1251 test-data.txt -o test-data-cp1251.txt
+iconv -f UTF-8 -t WINDOWS-1251 test-data.txt > test-data-cp1251.txt
 
 # Step 3: Verify it worked (convert back and check)
 iconv -f WINDOWS-1251 -t UTF-8 test-data-cp1251.txt | head
@@ -435,7 +431,7 @@ mv test-data-cp1251.txt test-data.txt
 1. Is the file Windows-1251 encoded?
 
    ```powershell
-   Get-Content -Path $file -Encoding Default  # Should show Cyrillic correctly
+   Get-Content -Path $file -Encoding 1251 -TotalCount 5  # Should show Cyrillic correctly
    ```
 
 2. If showing garbage characters → file is wrong encoding
@@ -449,8 +445,7 @@ Convert file to Windows-1251 (using iconv command above)
 In config files, encoding is configured via:
 
 ```powershell
-# Default: Uses system default (Windows-1251 on Windows systems)
-# EncodingCodePage = [default]
+# Default when the setting is missing: 1251 (Windows-1251)
 
 # Or explicitly specify:
 # EncodingCodePage = 1251  # Windows-1251
@@ -493,7 +488,7 @@ All real credentials have been replaced with placeholder values in the repositor
 4. Copy the token provided
 5. **KEEP THIS PRIVATE!** This is like a password
 
-**Where to put:** Use `Setup-Credentials.ps1` (NOT in Config.ps1)
+**Where to put:** Use `Setup-Credentials.ps1` (NOT in the config file)
 
 ```powershell
 # SECURE: Use setup utility (stores encrypted)
@@ -524,7 +519,7 @@ sensitive communication channels.
 **Format:**
 
 - Private chat: Positive number (e.g., `123456789`)
-- Channel/Group: Negative number (e.g., `-1002825825746`)
+- Channel/Group: Negative number (e.g., `-1001234567890`)
 
 **How to get (Recommended Method):**
 
@@ -554,7 +549,7 @@ browser:
 types. Use the browser inspector only if the API method doesn't work for your specific
 channel.
 
-**Where to put:** Use `Setup-Credentials.ps1` (NOT in Config.ps1)
+**Where to put:** Use `Setup-Credentials.ps1` (NOT in the config file)
 
 ```powershell
 # SECURE: Use setup utility (stores encrypted)
@@ -574,7 +569,7 @@ These are not sensitive and are set in config files:
 |---------|-------------|---------|---|
 | `ServerName` | Display name in messages | `"MY_SERVER"` | ✅ Yes (hybrid) |
 | `MedocLogsPath` | Path to M.E.Doc logs directory | `"D:\MedocSRV\LOG"` | ❌ No |
-| `CheckpointFile` | Checkpoint location | Auto-created in ProgramData | ✅ Yes (auto) |
+| `LastRunFile` | Checkpoint location | Auto-created in ProgramData | ✅ Yes (auto) |
 
 ---
 
@@ -582,8 +577,8 @@ These are not sensitive and are set in config files:
 
 ### ✅ DO
 
-- ✅ Store `Config.ps1` in a **secure location** on the server
-- ✅ Restrict file permissions on `Config.ps1` (readable only by SYSTEM and necessary accounts)
+- ✅ Store config files (`configs\Config-<name>.ps1`) in a **secure location** on the server
+- ✅ Restrict file permissions on config files (readable only by SYSTEM and necessary accounts)
 - ✅ Use **separate Telegram bot** per environment if possible
 - ✅ Review audit logs in **Event Viewer** regularly
 - ✅ Rotate Telegram bot token periodically (create new bot if compromised)
@@ -593,7 +588,7 @@ These are not sensitive and are set in config files:
 ### ❌ DON'T
 
 - ❌ Commit real credentials to git (this repo has placeholders)
-- ❌ Share `Config.ps1` via email or unsecured channels
+- ❌ Share config files via email or unsecured channels
 - ❌ Log credentials in Event Log (script doesn't, but verify before customizing)
 - ❌ Expose bot token in script output or error messages
 - ❌ Use same bot token across multiple environments
@@ -604,14 +599,13 @@ These are not sensitive and are set in config files:
 
 ## File Permissions
 
-### Recommended Permissions on Config.ps1
+### Recommended Permissions on Config Files
 
 **Windows Server (NTFS):**
 
 ```text
 SYSTEM: Full Control
 Administrators: Modify
-Network Service (if running task): Read & Execute
 Everyone: No Access
 ```
 
@@ -619,7 +613,7 @@ Everyone: No Access
 
 ```powershell
 # As Administrator
-$path = "C:\Script\MedocUpdateCheck\Config.ps1"
+$path = "C:\Script\MedocUpdateCheck\configs\Config-$env:COMPUTERNAME.ps1"
 
 # Remove inherited permissions
 icacls $path /inheritance:r
@@ -642,22 +636,22 @@ icacls $path
 
 1. **Immediately** create new bot with BotFather
 2. Delete old bot with BotFather
-3. Update `Config.ps1` with new token
-4. Restart script to ensure new token is loaded
-5. Check Event Log to see if old token was used after compromise
+3. Store the new token: `.\utils\Setup-Credentials.ps1 -BotToken "<TOKEN>" -ChatId "<CHAT_ID>" -Force`
+4. Test by running `Run.ps1` manually (each run loads the current credentials)
 
 ### If Chat ID Becomes Invalid
 
 1. Leave old chat/channel
 2. Get new Chat ID
-3. Update `Config.ps1`
+3. Store it: `.\utils\Setup-Credentials.ps1 -BotToken "<TOKEN>" -ChatId "<CHAT_ID>" -Force`
 4. Test by running script manually
 
 ---
 
 ## Audit Trail & Event Log Monitoring
 
-All actions are logged to Windows Event Log with specific Event IDs for easy monitoring and troubleshooting.
+Check results and errors are written to Windows Event Log with specific Event IDs. If the exit code is 1 and there is no event,
+the script stopped before the module was loaded: run `Run.ps1` manually to see the error.
 
 The module uses a centralized `MedocEventId` enum (defined in `lib/MedocUpdateCheck.psm1`) to
 ensure consistency across all Event Log entries and function return values. This enum defines
@@ -678,8 +672,8 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 
 | ID | Level | Scenario | Meaning | Action |
 |---|---|---|---|---|
-| **1100** | Error | ❌ Missing Key | Required config key absent | Fix Config.ps1, compare with Config.template.ps1 |
-| **1101** | Error | ❌ Invalid Value | Invalid configuration value | Verify config key values |
+| **1100** | Error | ❌ Missing Key | Required config key absent | Compare your config with Config.template.ps1 |
+| **1101** | Error | ❌ Invalid Value | Invalid configuration value, including a `MedocLogsPath` that does not exist (Warning for an unsupported `EncodingCodePage`: the run continues with 1251) | Verify config key values |
 
 #### Environment/Filesystem Errors (1200-1299)
 
@@ -687,9 +681,9 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 |---|---|---|---|---|
 | **1200** | Error | ❌ Planner Log Missing | No `Planner.log` or `Planner=PID_YYYY-MM-DD.log` in M.E.Doc logs directory | Verify MedocLogsPath in config |
 | **1201** | Error | ❌ Update Log Missing | Update log not found (neither update_YYYY-MM-DD.log nor update=PID_YYYY-MM-DD.log) after update trigger | Check M.E.Doc logs directory |
-| **1202** | Error | ❌ Logs Dir Missing | M.E.Doc logs directory not found | Verify MedocLogsPath in config |
+| **1202** | Error | ❌ Logs Dir Missing | M.E.Doc logs directory disappeared during the run (rare; a wrong path gives 1101) | Verify MedocLogsPath in config |
 | **1203** | Error | ❌ Checkpoint Dir Failed | Cannot create checkpoint directory in ProgramData | Check ProgramData permissions |
-| **1204** | Error | ❌ Encoding Error | Error reading logs with configured encoding | Verify EncodingCodePage setting |
+| **1204** | Error | ❌ Encoding Error | Log file cannot be read (a wrong code page gives no error, only 1001) | Check file permissions and locks |
 
 #### Update Validation Failures (1300-1399)
 
@@ -701,8 +695,8 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 
 | ID | Level | Scenario | Meaning | Action |
 |---|---|---|---|---|
-| **1400** | Error | ❌ Telegram API Error | Telegram API request rejected | Verify bot token and rate limits |
-| **1401** | Error | ❌ Telegram Send Failed | Network error sending Telegram message | Check network connectivity and service status |
+| **1400** | Error | ❌ Telegram API Error | Telegram answered without an HTTP error but reported a failure (rare) | Check the error text in the event |
+| **1401** | Error | ❌ Telegram Send Failed | Network error, or Telegram rejected the request (wrong token, wrong chat ID, rate limit) | Check the error text, network and credentials |
 
 #### Checkpoint/State Errors (1500-1599)
 
@@ -718,25 +712,25 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 
 ### Monitoring Strategy
 
-**Daily checks** - Look for Event ID 1000:
+**Daily checks** - Look for one event per scheduled run:
 
-- Indicates successful update checks
-- Should appear regularly per scheduled task frequency
+- **1001** on normal days (no update since the last check)
+- **1000** after a confirmed update
 
 **Alert on errors** - Event IDs 1100+:
 
 Configuration errors (1100-1199):
 
-- **1100** - Config missing key: Fix Config.ps1, compare with template
-- **1101** - Invalid config value: Verify config settings
+- **1100** - Config missing key: Compare your config with the template
+- **1101** - Invalid config value: Verify config settings, including that `MedocLogsPath` exists
 
 Filesystem errors (1200-1299):
 
 - **1200** - Planner log missing (neither format found): Verify MedocLogsPath in config
 - **1201** - Update log missing (neither update_YYYY-MM-DD.log nor update=PID_YYYY-MM-DD.log found): Check M.E.Doc logs directory
-- **1202** - Logs directory missing: Verify MedocLogsPath in config
+- **1202** - Logs directory disappeared during the run: Verify MedocLogsPath in config
 - **1203** - Checkpoint dir creation failed: Check ProgramData permissions
-- **1204** - Encoding error: Verify EncodingCodePage setting
+- **1204** - Log file cannot be read: Check file permissions and locks
 
 Update validation failures (1300-1399):
 
@@ -746,8 +740,8 @@ Update validation failures (1300-1399):
 
 Notification errors (1400-1499):
 
-- **1400** - Telegram API error: Verify bot token, check rate limits, API status
-- **1401** - Telegram send error: Check network connectivity and Telegram service status
+- **1400** - Telegram reported a failure without an HTTP error: Check the error text in the event
+- **1401** - Telegram send error: Check network, bot token, chat ID and rate limits
 
 Checkpoint errors (1500-1599):
 
@@ -791,13 +785,13 @@ For more Event Log query examples, see [TESTING.md - Event Log Test](TESTING.md#
 
 - Use test bot from BotFather
 - Send messages to your private chat
-- Safe to share code without `Config.ps1`
+- Safe to share code without your config files
 
 ### Production
 
 - Use dedicated production bot
 - Send to production channel/chat
-- **NEVER** share `Config.ps1`
+- **NEVER** share your config files or `telegram.cms`
 - Store in secure location with restricted permissions
 
 ---
@@ -807,16 +801,17 @@ For more Event Log query examples, see [TESTING.md - Event Log Test](TESTING.md#
 When copying to new servers:
 
 ```powershell
-# 1. Copy everything EXCEPT Config.ps1
-robocopy "C:\Script\MedocUpdateCheck" "\\TARGET-SERVER\C$\Script\MedocUpdateCheck" /E /XF "Config.ps1"
+# 1. Copy everything EXCEPT server configs
+robocopy "C:\Script\MedocUpdateCheck" "\\TARGET-SERVER\C$\Script\MedocUpdateCheck" /E /XF "Config-*.ps1"
 
-# 2. Manually create Config.ps1 on target server with their credentials
-# (Don't copy sensitive file across network)
+# 2. On the target server, run Setup-Credentials.ps1, then create the config from the template
+# (Don't copy sensitive files across the network)
 
 # 3. Set restrictive permissions
 Invoke-Command -ComputerName TARGET-SERVER {
-    icacls "C:\Script\MedocUpdateCheck\Config.ps1" /inheritance:r
-    icacls "C:\Script\MedocUpdateCheck\Config.ps1" /grant:r "SYSTEM:(F)"
+    $path = "C:\Script\MedocUpdateCheck\configs\Config-$env:COMPUTERNAME.ps1"
+    icacls $path /inheritance:r
+    icacls $path /grant:r "SYSTEM:(F)" "BUILTIN\Administrators:(M)"
 }
 ```
 
@@ -834,15 +829,14 @@ Invoke-Command -ComputerName TARGET-SERVER {
 
 **When customizing:**
 
-1. Edit `Config.ps1` on the target server
-2. Never commit edited `Config.ps1` to git
-3. Use `.gitignore` to prevent accidental commits
-
-Example `.gitignore`:
+1. Edit your config on the target server
+2. Never commit edited configs to git
+3. Keep these lines in `.gitignore`:
 
 ```gitignore
-Config.ps1
-last_run.txt
+configs/Config-*.ps1
+!configs/Config.template.ps1
+last_run_*.txt
 *.log
 ```
 
@@ -853,6 +847,6 @@ last_run.txt
 For security concerns or credential issues:
 
 1. Check Event Log first (Event Viewer)
-2. Review `Config.ps1` for invalid values
+2. Review your config for invalid values
 3. Test Telegram API manually with credentials
 4. Check firewall/proxy doesn't block api.telegram.org

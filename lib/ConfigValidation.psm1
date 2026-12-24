@@ -6,7 +6,7 @@
 
 .DESCRIPTION
     Provides centralized validation functions for configuration parameters.
-    Used by both the main module (lib/MedocUpdateCheck.psm1) and utility scripts (utils/Validate-Config.ps1).
+    Used by the main module (lib/MedocUpdateCheck.psm1) and utility scripts (utils/Validate-Config.ps1, utils/Setup-Credentials.ps1).
 
 .NOTES
     This module is imported by MedocUpdateCheck.psm1 and provides reusable validation logic.
@@ -26,7 +26,7 @@ $validCodePages = @($defaultCodePage, 65001, 1200)
     The server name to validate
 
 .OUTPUTS
-    [psobject] with properties:
+    [hashtable] with properties:
     - Valid: [bool] Whether validation passed
     - ErrorMessage: [string] Error message if validation failed
 #>
@@ -58,7 +58,7 @@ function Test-ServerName {
     The M.E.Doc logs directory path to validate
 
 .OUTPUTS
-    [psobject] with properties:
+    [hashtable] with properties:
     - Valid: [bool] Whether validation passed
     - ErrorMessage: [string] Error message if validation failed
 #>
@@ -83,7 +83,7 @@ function Test-MedocLogsPath {
     The Telegram bot token to validate
 
 .OUTPUTS
-    [psobject] with properties:
+    [hashtable] with properties:
     - Valid: [bool] Whether validation passed
     - ErrorMessage: [string] Error message if validation failed
 #>
@@ -119,7 +119,7 @@ function Test-BotToken {
     The Telegram chat ID to validate
 
 .OUTPUTS
-    [psobject] with properties:
+    [hashtable] with properties:
     - Valid: [bool] Whether validation passed
     - ErrorMessage: [string] Error message if validation failed
 #>
@@ -147,7 +147,7 @@ function Test-ChatId {
     If true and invalid, return warning result instead of error (can fall back to 1251)
 
 .OUTPUTS
-    [psobject] with properties:
+    [hashtable] with properties:
     - Valid: [bool] Whether validation passed
     - IsWarning: [bool] Whether this is a warning (can use default)
     - ErrorMessage: [string] Warning/error message
@@ -188,7 +188,7 @@ function Test-EncodingCodePage {
     Full path to the checkpoint file
 
 .OUTPUTS
-    [psobject] with properties:
+    [hashtable] with properties:
     - Valid: [bool] Whether directory can be created/accessed
     - ErrorMessage: [string] Error message if validation failed
     - DirectoryPath: [string] The directory path that would contain the checkpoint file

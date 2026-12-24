@@ -23,11 +23,11 @@ Snapshot of the manual corpus analysis that informed the 2-marker model.
 - Since ~17.02.2026, M.E.Doc uses multi-phase updates with separate
   `update=PID_YYYY-MM-DD.log` files per phase instead of a single
   `update_YYYY-MM-DD.log`. The `Find-UpdateLogFile` function handles
-  discovery with fallback to the old format.
+  discovery: it tries the old format first, then the new one.
 
 ## How It Informed the Design
 
 - Led to the 2-marker requirement: both markers must be present for Success.
 - Missing either marker → Failed (covers incomplete/aborted scenarios).
 - Reinforced the need for backward search to evaluate only the last operation.
-- Highlighted encoding sensitivity; encoding errors are surfaced explicitly (EncodingError).
+- Highlighted encoding sensitivity: with the wrong code page an update is reported as NoUpdate.

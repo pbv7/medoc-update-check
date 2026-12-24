@@ -43,8 +43,8 @@
     # Interactive mode - prompts for credentials and creates certificate if needed
 
 .EXAMPLE
-    .\Setup-Credentials.ps1 -BotToken "123456:ABC..." -ChatId "-1002825825746"
-    # Non-interactive mode - useful for scripted deployment
+    .\Setup-Credentials.ps1 -BotToken "123456:ABC..." -ChatId "-1001234567890"
+    # No prompts for credentials (add -Force to overwrite existing credentials without confirmation)
 
 .NOTES
     Requires Administrator privileges
@@ -57,7 +57,7 @@
     Certificate Lifecycle:
     - Certificates with Document Encryption EKU + KeyEncipherment usage are reused
     - Certificates expiring within 30 days are automatically regenerated
-    - Certificates from previous releases lacking CMS requirements are silently regenerated
+    - Certificates from previous releases lacking CMS requirements are regenerated with a warning
     - A certificate with any of these issues triggers automatic regeneration with proper warnings
 #>
 
@@ -306,7 +306,7 @@ if (-not $ChatId) {
     Write-Host ""
     Write-Host "Enter Telegram Chat ID:"
     Write-Host "For private chat: positive number (e.g., 123456789)"
-    Write-Host "For channel: negative number (e.g., -1002825825746)"
+    Write-Host "For channel: negative number (e.g., -1001234567890)"
     Write-Host ""
     $ChatId = Read-Host "Chat ID"
 }

@@ -23,7 +23,7 @@
 
 .NOTES
     Call from Task Scheduler:
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Script\MedocUpdateCheck\Run.ps1" -ConfigPath ".\configs\Config-MyServer.ps1"
+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Script\MedocUpdateCheck\Run.ps1" -ConfigPath ".\configs\Config-MyServer.ps1"
 #>
 
 param(

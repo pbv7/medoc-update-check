@@ -17,6 +17,7 @@
         cp configs\Config.template.ps1 "configs\Config-BackupServer.ps1"
         .\Run.ps1 -ConfigPath ".\configs\Config-MainServer.ps1"
         .\Run.ps1 -ConfigPath ".\configs\Config-BackupServer.ps1"
+        Set a unique $serverName in each file: configs with the same name share one checkpoint, and updates are missed.
 
 .SECURITY NOTE
     Use Setup-Credentials.ps1 to store BotToken and ChatId securely.
@@ -36,11 +37,10 @@ param()
 # ==================== SERVER NAME CONFIGURATION ====================
 # Server name displayed in Telegram messages and Event Log
 #
-# Strategy: Check in order (first match wins):
-# 1. $env:MEDOC_SERVER_NAME environment variable (if set by admin/automation)
-# 2. $env:COMPUTERNAME - Windows hostname (fallback, automatic)
-# 3. Explicit override (uncomment if you need custom name):
-#    $serverName = "MY_SERVER_NAME"
+# Priority (first match wins):
+# 1. Explicit override (uncomment below if you need custom name)
+# 2. $env:MEDOC_SERVER_NAME environment variable (if set by admin/automation)
+# 3. $env:COMPUTERNAME - Windows hostname (fallback, automatic)
 #
 # Example:
 #   - Auto-detect: Uses "SERVER-01" (from Windows hostname)
