@@ -33,10 +33,10 @@ When generating new code or refactoring, **leverage modern PowerShell 7+ feature
 
    ```powershell
    # PS7+: Clean default handling
-   $value = $input ?? "default"
+   $value = $userValue ?? "default"
 
    # Avoid: Verbose null checks
-   if ($null -eq $input) { $value = "default" } else { $value = $input }
+   if ($null -eq $userValue) { $value = "default" } else { $value = $userValue }
    ```
 
 4. **Constructor Syntax** (::new instead of New-Object)
@@ -144,8 +144,9 @@ Before returning code to user, search for removed features:
 $removed = @('Get-EventLog', 'Write-EventLog', 'New-EventLog', 'Get-WmiObject',
              'Invoke-WmiMethod', 'Remove-WmiObject', 'PSScheduledJob')
 
+$files = (Get-ChildItem -Path . -Recurse -Include *.ps1, *.psm1).FullName
 foreach ($cmd in $removed) {
-    if (Select-String -Path *.ps1 -Pattern $cmd -Quiet) {
+    if (Select-String -Path $files -Pattern $cmd -Quiet) {
         Write-Warning "Generated code contains removed cmdlet: $cmd"
     }
 }
@@ -173,17 +174,17 @@ Add, Disable, Enable, Save, Show, Stop, Start, Suspend, Restart, Resume.
 
 **Universal Module:** `lib/MedocUpdateCheck.psm1`
 
-- Contains ALL reusable functions
+- Contains the update-check functions (config validators are in `lib/ConfigValidation.psm1`)
 - Exports public functions via `Export-ModuleMember`
 - No per-server customization in this file
 - Functions should be idempotent where possible
 
 **Per-Server Configuration:** `configs/Config-$env:COMPUTERNAME.ps1`
 
-- Server-specific variables only (names, credentials, Telegram tokens)
+- Server-specific settings only (names, paths); credentials are loaded from the encrypted file
 - Filename automatically uses server's hostname (no manual typing needed)
 - Use template: `configs/Config.template.ps1`
-- Never commit real credentials; use placeholders
+- Never put real credentials in it
 
 **Entry Point:** `Run.ps1`
 
@@ -195,7 +196,7 @@ Add, Disable, Enable, Save, Show, Stop, Start, Suspend, Restart, Resume.
 **Shared Validation Library:** `lib/ConfigValidation.psm1`
 
 - Centralized configuration validation functions
-- Imported by `lib/MedocUpdateCheck.psm1` and `utils/Validate-Config.ps1`
+- Imported by `lib/MedocUpdateCheck.psm1`, `utils/Validate-Config.ps1` and `utils/Setup-Credentials.ps1`
 - Eliminates code duplication across validation logic
 - Provides consistent validation across both code paths
 - Functions: `Test-ServerName`, `Test-MedocLogsPath`, `Test-BotToken`, `Test-ChatId`,
@@ -239,14 +240,14 @@ on `$null` raises error.
 # Test files include Cyrillic Ukrainian text
 # Example: "Завантаження оновлення" (Update download)
 
-# When reading in PowerShell (default encoding handles this):
-$content = Get-Content -Path $path -Encoding Default
+# Always pass the encoding: the PowerShell 7 default is UTF-8
+$content = Get-Content -Path $path -Encoding 1251
 
 # Do NOT assume UTF-8 for M.E.Doc logs
 $content = Get-Content -Path $path -Encoding UTF8  # WRONG
 ```
 
-**Why:** M.E.Doc is a Ukrainian accounting software. Its Event Logs use Windows-1251 (CP1251)
+**Why:** M.E.Doc is a Ukrainian accounting software. Its log files use Windows-1251 (CP1251)
 encoding for Cyrillic characters. Tests must match this encoding.
 
 ## Comment Standards
@@ -345,7 +346,7 @@ Before committing generated code, verify:
 # ✓ Each comment starts with capital letter
 # ✓ One space after # and before text
 # ✓ Comments explain WHY, not WHAT
-# ✓ No Ukrainian, Russian, or other non-English characters
+# ✓ No Ukrainian, Russian, or other non-English text (except quoted log text)
 # ✓ Complex logic has explanatory comments
 # ✓ No redundant comments that just repeat code
 ```
@@ -355,8 +356,8 @@ Before committing generated code, verify:
 Before submitting code, search for non-English comments:
 
 ```powershell
-# Check for Cyrillic characters in comments (Ukrainian/Russian)
-Get-ChildItem -Path lib, tests, utils -Filter *.ps1 -Recurse | ForEach-Object {
+# Check for Cyrillic characters in comments (quoted log text is fine)
+Get-ChildItem -Path lib, tests, utils -Include *.ps1, *.psm1 -Recurse | ForEach-Object {
     $content = Get-Content $_ -Raw
     if ($content -match '#.*[А-Яа-яіїєґЁ]') {
         Write-Host "⚠️ Found non-English comment in: $_"
@@ -364,7 +365,7 @@ Get-ChildItem -Path lib, tests, utils -Filter *.ps1 -Recurse | ForEach-Object {
 }
 
 # Check for comments without capital letter
-Get-ChildItem -Path lib, tests, utils -Filter *.ps1 -Recurse | ForEach-Object {
+Get-ChildItem -Path lib, tests, utils -Include *.ps1, *.psm1 -Recurse | ForEach-Object {
     $file = $_  # Capture file object from outer loop
     $lines = Get-Content $file.FullName
     $lines | ForEach-Object -Begin { $lineNum = 0 } -Process {
@@ -530,7 +531,7 @@ Before committing code changes, verify:
 - ✓ All comments in English
 - ✓ Comments explain WHY, not WHAT
 - ✓ Function names follow Verb-Noun convention
-- ✓ No untyped datetime parameters with null defaults
+- ✓ No `[datetime]`-typed parameters with `$null` defaults
 - ✓ Windows-1251 encoding for test data
 
 ---

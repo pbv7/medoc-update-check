@@ -29,22 +29,22 @@ quality, consistency, and reliability.
 **Project Name**: M.E.Doc Update Status Check
 **Purpose**: Monitor M.E.Doc server updates and send Telegram notifications
 **Target Platform**: Windows (M.E.Doc servers in production)
-**Development & Testing**: macOS and Linux with cross-platform PowerShell 7
+**Development & Testing**: Development mainly on macOS and Linux; CI runs the tests on Windows
 **Architecture**: Self-contained per-server deployment with modular design
 **Language**: PowerShell 7+ (modern, actively maintained by Microsoft)
 **Testing**: Pester 5.0+ (runs on PowerShell 7+)
 
 ### Platform Support Note
 
-This project is **developed and comprehensively tested on macOS and Linux**, but **intended
-for Windows production servers**. Windows-specific features (Event Log, Task Scheduler,
+This project is **developed mainly on macOS and Linux**, but **intended for Windows production
+servers**. CI runs the tests on Windows. Windows-specific features (Event Log, Task Scheduler,
 certificate management) are tested in production on the developer's servers only. Broader
 Windows testing coverage is needed.
 
 **Contributors should be aware:**
 
-- ✅ All changes are tested on macOS/Linux (CI/CD pipeline)
-- ⚠️ Windows-specific code should be tested on actual Windows before submission
+- ✅ CI runs the tests on Windows
+- ⚠️ Event Log, Task Scheduler and certificate code still needs a manual check on a real server
 - ⚠️ If you deploy on Windows, report any issues to help improve coverage
 
 **License**: See [LICENSE](LICENSE) file for details
@@ -53,7 +53,7 @@ Windows testing coverage is needed.
 
 - **Modular Design**: Core logic in `lib/MedocUpdateCheck.psm1`, configuration separate, wrapper minimal
 - **Server-Specific Configuration**: Each server gets its own `Config-$env:COMPUTERNAME.ps1` file (hostname-based)
-- **Checkpoint System**: Per-server `last_run_serverXX.txt` files to prevent duplicate notifications
+- **Checkpoint System**: Per-server `last_run_<ServerName>.txt` files to prevent duplicate notifications
 - **Windows-1251 Encoding**: Support for Cyrillic (Ukrainian) text in M.E.Doc logs
 - **Telegram Integration**: RESTful API calls to send notifications
 
@@ -82,7 +82,7 @@ pwsh -Command '$PSVersionTable.PSVersion'
 
 # Clone the repository
 git clone https://github.com/yourusername/medoc-update-check.git
-cd medoc-update
+cd medoc-update-check
 
 # Install Pester if needed (PowerShell 7+ only)
 pwsh -Command "Install-Module Pester -Force -SkipPublisherCheck"
@@ -122,19 +122,20 @@ security considerations, and workflow procedures for this project.
 ### Core Principles
 
 1. **Separation of Concerns**
-   - `lib/MedocUpdateCheck.psm1`: Pure business logic (log parsing, update detection, message
-     formatting) - no hardcoded values, no direct Telegram calls, no Event Log writes. All
-     config-driven.
-   - `Run.ps1`: Universal entry point - loads config, calls module functions, handles Telegram
-     sending and Event Log writing
+   - `lib/MedocUpdateCheck.psm1`: Log parsing, update detection, message formatting, Telegram
+     sending, Event Log writing and checkpoints. All settings come from the config.
+   - `lib/ConfigValidation.psm1`: Shared config validators
+   - `Run.ps1`: Universal entry point - loads config, calls `Invoke-MedocUpdateCheck`, returns the
+     exit code
    - `configs/Config-$env:COMPUTERNAME.ps1`: Server-specific settings only (ServerName,
      MedocLogsPath, BotToken, ChatId, checkpoint location) - auto-generated filename
    - `utils/Setup-Credentials.ps1`: Credential encryption setup - creates/manages self-signed
      certificate, encrypts credentials using CMS
    - `utils/Setup-ScheduledTask.ps1`: Task Scheduler automation - creates scheduled task with
      PowerShell 7+ execution
-   - `utils/Validate-Scripts.ps1`: Development validation - syntax checking for all PowerShell
-     scripts
+   - `utils/Validate-Config.ps1`: Checks a server config
+   - `utils/Validate-Scripts.ps1`: Development validation - syntax and code quality checks for all
+     PowerShell scripts
    - `utils/Get-TelegramCredentials.ps1`: Helper script - decrypts credentials when config
      loads
 
@@ -152,13 +153,14 @@ security considerations, and workflow procedures for this project.
 
 4. **Error Handling**
    - Return meaningful error objects, don't throw silently
-   - Log all errors to Windows Event Log
+   - Log errors to Windows Event Log (`Run.ps1` errors before the module loads go only to the console)
    - Provide detailed error messages for debugging
 
 5. **Idempotency**
    - Running the script multiple times should be safe
    - Checkpoint system prevents duplicate notifications
-   - No partial state left on error
+   - The checkpoint is saved before the Telegram message. If sending fails, the notification is not
+     repeated (check Event ID 1401)
 
 6. **Universal Code: System Variables Instead of Hardcoded Paths**
    - **NEVER hardcode** system paths like `C:\ProgramData` or `C:\Windows`
@@ -183,45 +185,15 @@ security considerations, and workflow procedures for this project.
 
 ### File Organization
 
-```text
-Project Root/
-├── lib/                                      # Core module (reusable, config-driven)
-│   └── MedocUpdateCheck.psm1                 # Main module: 6 exported functions (business logic only)
-├── configs/                                  # Server configurations (per-server)
-│   ├── Config.template.ps1                   # Template with all options (copy and customize)
-│   └── Config-$COMPUTERNAME.ps1              # Auto-named per-server config (user creates)
-├── Run.ps1                                   # Universal entry point (all servers use this)
-├── utils/                                    # Utility and helper scripts (development & deployment)
-│   ├── Setup-Credentials.ps1                 # Credential encryption setup
-│   ├── Setup-ScheduledTask.ps1               # Task Scheduler automation
-│   ├── Get-TelegramCredentials.ps1           # Helper: decrypt credentials for config
-│   └── Validate-Scripts.ps1                  # Development: validate PowerShell syntax
-├── tests/                                    # Comprehensive test suite
-│   ├── Run-Tests.ps1                         # Test runner script
-│   ├── MedocUpdateCheck.Tests.ps1            # Pester tests (164 test cases)
-│   └── test-data/                            # Test log scenarios (Windows-1251 encoded)
-│       ├── success-both-markers/             # Both V and C markers present
-│       ├── failure-missing-version-marker/   # C present, V missing
-│       ├── failure-missing-completion-marker/# V present, C missing
-│       ├── failure-no-update-detected/       # No operation found
-│       └── failure-no-update-log/            # Only Planner.log, no update log
-├── .github/
-│   └── workflows/
-│       └── tests.yml                         # CI/CD pipeline (GitHub Actions)
-├── .gitignore                                # Git security settings
-├── .markdownlint.json                        # Markdown linting configuration
-├── README.md                                 # Main documentation (quick start, features)
-├── DEPLOYMENT.md                             # Step-by-step deployment procedures
-├── TESTING.md                                # Testing procedures and examples
-├── SECURITY.md                               # Security, credentials, Event Log
-├── CONTRIBUTING.md                           # This file (contributor guidelines)
-├── AGENTS.md                                 # For AI agents (Claude, Gemini, Copilot, Cursor)
-├── CLAUDE.md                                 # Alias for AGENTS.md (Claude Code compatibility)
-├── GEMINI.md                                 # Alias for AGENTS.md (Gemini compatibility)
-├── CODE_OF_CONDUCT.md                        # Community standards
-├── LICENSE                                   # Apache 2.0 license
-└── NOTICE                                    # Attribution and dependencies
-```
+See the project tree in [AGENTS.md](AGENTS.md). The main parts:
+
+- `Run.ps1` - entry point, the same on all servers
+- `lib/` - core module and config validators
+- `configs/` - template and per-server configs (only the template is in git)
+- `utils/` - setup and validation scripts
+- `tests/` - Pester tests and test data
+- `tools/dev/` - tools for studying M.E.Doc logs
+- `docs/analysis/` - why the detection works the way it does
 
 ---
 
@@ -232,8 +204,8 @@ Project Root/
 1. **Naming Conventions**
    - Functions: `Verb-Noun` format (e.g., `Test-UpdateOperationSuccess`)
    - Variables: `$camelCase` (e.g., `$logPath`, `$botToken`)
-   - Constants: `$CONSTANT_CASE` (e.g., `$ENCODING_CODEPAGE`)
-   - Private functions: Prefix with underscore (e.g., `_Get-LogLines`)
+   - Constants: `$camelCase` too (e.g., `$defaultCodePage`)
+   - Private functions: `Verb-Noun` too, but not listed in `Export-ModuleMember`
 
 2. **Function Documentation**
    - Always use comment-based help blocks
@@ -314,7 +286,7 @@ Project Root/
 
    ```powershell
    # Skip entries before checkpoint time to avoid duplicate notifications
-   if ($SinceTime -and $timestamp -le $SinceTime) {
+   if ($SinceTime -and $timestamp -lt $SinceTime) {
        continue
    }
    ```
@@ -342,13 +314,17 @@ Project Root/
 
    ```powershell
    @{
+       Status                 = "Success"
+       ErrorId                = [MedocEventId]::Success
        Success                = $true
-       TargetVersion          = "11.02.186"
+       FromVersion            = "11.02.185"
+       ToVersion              = "11.02.186"
+       TargetVersion          = "186"  # last part of ToVersion
        UpdateTime             = [datetime]"2025-07-29 05:00:59"
        UpdateLogPath          = "D:\MedocSRV\LOG\update_2025-07-29.log"  # or update=PID_YYYY-MM-DD.log (multi-phase format)
        MarkerVersionConfirm   = $true
        MarkerCompletionMarker = $true
-       Reason                 = "Both markers confirmed"
+       Reason                 = "Update completed successfully with both required markers"
    }
    ```
 
@@ -361,7 +337,7 @@ Project Root/
    foreach ($key in $requiredKeys) {
        if ($key -notin $config.Keys) {
            Write-Error "Missing required config key: $key"
-           return $null
+           return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigMissingKey) -NotificationSent:$false -UpdateResult $null)
        }
    }
    ```
@@ -373,7 +349,7 @@ Project Root/
    $logsPath = Resolve-Path $config.MedocLogsPath -ErrorAction Stop
 
    # Use Join-Path for combinations
-   $checkpointPath = Join-Path $PSScriptRoot "last_run_server01.txt"
+   $checkpointPath = Join-Path $checkpointDir "last_run_server01.txt"
    ```
 
 3. **Encoding Support**
@@ -386,12 +362,15 @@ Project Root/
 4. **DateTime Handling**
 
    ```powershell
-   # Parse M.E.Doc format: "27.07.2025 5:00:59"
-   $timestamp = [datetime]::ParseExact($line, "dd.MM.yyyy H:mm:ss", $null)
+   # Parse a Planner.log timestamp: "27.07.2025 5:00:59"
+   $timestamp = [datetime]::ParseExact($timestampText, "dd.MM.yyyy H:mm:ss", [cultureinfo]::InvariantCulture)
 
-   # Save checkpoint
-   $timestamp | Set-Content $checkpointFile
+   # Save checkpoint (the module reads only this format)
+   Get-Date -Format 'dd.MM.yyyy HH:mm:ss' | Set-Content $checkpointFile
    ```
+
+   Newer Planner logs and all update logs use a 2-digit year. See "Timestamp Parsing" in
+   [AGENTS-CODE-STANDARDS.md](AGENTS-CODE-STANDARDS.md).
 
 ---
 
@@ -400,7 +379,8 @@ Project Root/
 ### Test Organization
 
 1. **Structure**
-   - All tests in `tests/MedocUpdateCheck.Tests.ps1`
+   - Module tests in `tests/MedocUpdateCheck.Tests.ps1`, other tests in `tests/Utilities.Tests.ps1`
+   - Add a new test file to `$testFiles` in `tests/Run-Tests.ps1`, or it will not run
    - Test data in `tests/test-data/` folder
    - Sample logs must be realistic and anonymized
    - Use Pester's `Describe`/`Context`/`It` syntax
@@ -411,14 +391,15 @@ Project Root/
    - All error paths must be tested
    - All parameters must be tested
    - **Note:** Setup utility scripts (utils/) are intentionally not unit-tested
-     (interactive tools, admin-only, system operations).
+     (interactive tools, admin-only, system operations). `tests/Utilities.Tests.ps1` checks
+     formats and constants only.
      See [TESTING.md - Code Coverage Metrics](TESTING.md#code-coverage-metrics-production-vs-setup-code).
 
 3. **Test Data Standards**
    - **Encoding**: Windows-1251 (Cyrillic support)
    - **Language**: Ukrainian (authentic M.E.Doc text)
    - **Format**: Realistic M.E.Doc log format
-   - **Scenarios**: Success, failure, no-update, timeout, edge cases
+   - **Scenarios**: Success, failure, no-update, edge cases
    - **Anonymization**: Replace real server names, dates acceptable
 
 4. **Test Naming**
@@ -429,11 +410,7 @@ Project Root/
    }
    ```
 
-5. **Test Data Examples**
-   - **Successful Update**: 7-minute update completing successfully
-   - **Failed Update**: Initial failure, retry on next day with success
-   - **No Update**: Multiple "no new updates" entries spanning hours
-   - **Timeout**: 25-minute update exceeding 15-minute default timeout
+5. **Test Data Examples**: see [tests/test-data/README.md](tests/test-data/README.md)
 
 6. **Mocking External Calls** (Critical for Unit Tests)
 
@@ -480,7 +457,8 @@ Project Root/
 
 ```powershell
 Describe "Test-UpdateOperationSuccess" {
-    BeforeEach {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot "../lib/MedocUpdateCheck.psm1") -Force
         $script:testDataDir = Join-Path $PSScriptRoot "test-data"
     }
 
@@ -645,7 +623,7 @@ See [Event Log Query Examples in TESTING.md](TESTING.md#event-log-query-examples
 **AGENTS.md** - For AI agents
 
 - Target: Claude, Copilot, Cursor
-- Include: Code generation guidelines, PowerShell standards, comment rules
+- Include: Overview and links; the details are in the AGENTS-*.md guides
 
 #### Pre-Commit Documentation Checklist
 
@@ -662,7 +640,7 @@ See [Event Log Query Examples in TESTING.md](TESTING.md#event-log-query-examples
 **Consistency & Accuracy Check:**
 
 - [ ] Verify content matches the actual codebase (check code examples, versions)
-- [ ] **CRITICAL: Use function/section names, NOT line numbers** (see AGENTS.md for examples)
+- [ ] **CRITICAL: Use function/section names, NOT line numbers** (see AGENTS-DOCUMENTATION.md for examples)
 - [ ] Verify content matches actual test behavior (run tests to confirm)
 - [ ] Check all references to other files/sections are correct
 - [ ] Ensure terminology matches project glossary/standards
@@ -672,11 +650,11 @@ See [Event Log Query Examples in TESTING.md](TESTING.md#event-log-query-examples
 
 **Technical Quality Check:**
 
-- [ ] Verify markdown linting passes (`npx markdownlint-cli2 *.md`)
+- [ ] Verify markdown linting passes (`npx markdownlint-cli2 "**/*.md"`)
 - [ ] Check for duplicate headings (MD024)
-- [ ] Verify proper heading hierarchy (MD025/MD026)
+- [ ] Verify proper heading hierarchy (MD001) and one H1 per file (MD025)
 - [ ] Ensure blank lines before lists (MD032)
-- [ ] Confirm fenced code blocks have language identifiers (MD031/MD040)
+- [ ] Confirm fenced code blocks have language identifiers (MD040) and blank lines around them (MD031)
 - [ ] No orphaned references (links to non-existent sections)
 - [ ] Update Table of Contents if section structure changed
 
@@ -687,7 +665,8 @@ See [Event Log Query Examples in TESTING.md](TESTING.md#event-log-query-examples
 - [ ] Add cross-references in related docs (don't duplicate, reference)
 - [ ] Verify related documentation links back (if needed)
 
-**See Also:** [AGENTS.md - Pre-Commit Documentation Checklist](AGENTS.md#pre-commit-documentation-checklist) for detailed examples and patterns.
+**See Also:** [AGENTS-DOCUMENTATION.md - Pre-Commit Documentation Checklist](AGENTS-DOCUMENTATION.md#pre-commit-documentation-checklist)
+for detailed examples and patterns.
 
 #### Documentation Update Workflow
 
@@ -915,7 +894,7 @@ Features:
 
 Requirements:
 
-1. PowerShell 5.1
+1. PowerShell 7.0
 2. Pester 5.0
 ```
 
@@ -1026,7 +1005,7 @@ Before committing, verify:
 - [ ] **No credentials or sensitive data** (tokens, keys, real chat IDs)
 - [ ] **No organizational structure details** (office names, divisions)
 - [ ] All tests pass
-- [ ] No PSScriptAnalyzer **errors** (warnings are acceptable and documented in AGENTS.md)
+- [ ] No PSScriptAnalyzer **errors** (warnings are acceptable and documented in AGENTS-TESTING.md)
 - [ ] No markdown linting violations
 - [ ] Documentation updated if needed
 - [ ] .gitignore patterns up to date
@@ -1046,31 +1025,15 @@ Before committing, verify:
 
 - Real config files (configs/Config-*.ps1 - server-specific files, use .gitignore)
 - Checkpoint files (last_run_*.txt)
-- Log files (*.log)
+- Log files (*.log), except synthetic test data in `tests/test-data/`
 - Credentials or tokens
 - IDE files (.vscode/, .idea/)
 - Backup files (`*.bak`, `*~`)
 
 ### .gitignore Maintenance
 
-Current patterns protect:
-
-```gitignore
-# Sensitive configs (but template is tracked)
-configs/Config-*.ps1
-!configs/Config.template.ps1
-
-# Runtime/checkpoint files
-last_run_*.txt
-
-# Logs and backups
-*.log
-*.bak
-
-# IDE files
-.vscode/
-.idea/
-```
+See [.gitignore](.gitignore) for the current patterns. They keep server configs, checkpoint files, logs (except
+`tests/test-data/`), `tools/dev/logs/`, backups and IDE files out of git.
 
 When adding new files:
 
@@ -1131,7 +1094,7 @@ When adding new files:
 
 | Tool | Purpose | Required? |
 |------|---------|-----------|
-| **Validate-Scripts.ps1** | Syntax checking | ✅ Always |
+| **Validate-Scripts.ps1** | Syntax checking, and PSScriptAnalyzer if installed (`-SkipAnalyzer` for syntax only) | ✅ Always |
 | **PSScriptAnalyzer** | Code quality | ⚠️ Recommended |
 
 ##### Quick validation (recommended)
@@ -1163,7 +1126,7 @@ pwsh ./utils/Validate-Scripts.ps1
 if (Get-Module -ListAvailable -Name PSScriptAnalyzer) {
     pwsh -NoProfile -Command {
         Import-Module PSScriptAnalyzer -Force
-        Invoke-ScriptAnalyzer -Path ./lib, ./utils, ./tests -Recurse
+        Invoke-ScriptAnalyzer -Path . -Recurse
     }
 } else {
     Write-Host "PSScriptAnalyzer not installed (optional)"
@@ -1173,7 +1136,7 @@ if (Get-Module -ListAvailable -Name PSScriptAnalyzer) {
 
 **What each tool checks:**
 
-- **Validate-Scripts.ps1:** Syntax errors, parsing errors, invalid keywords, balanced brackets
+- **Validate-Scripts.ps1:** Syntax errors, plus PSScriptAnalyzer results if it is installed
 - **PSScriptAnalyzer:** Code style, best practices, security issues, performance problems
 
 ##### Expected PSScriptAnalyzer Warnings
@@ -1182,17 +1145,17 @@ When you run PSScriptAnalyzer, you may see these warnings - **they are acceptabl
 
 | Warning | Where | Reason | Status |
 |---------|-------|--------|--------|
-| **PSAvoidUsingWriteHost** | Test files, Run-Tests.ps1 | CLI scripts use colored console output | ✅ Expected - necessary for user-friendly output |
+| **PSAvoidUsingWriteHost** | `tools/dev/` scripts, `Utilities.Tests.ps1` | CLI scripts use colored console output | ✅ Expected - necessary for user-friendly output |
 | **PSUseBOMForUnicodeEncodedFile** | Multiple files | Files contain Cyrillic (Ukrainian) text | ✅ Expected - BOM is optional |
 | **PSReviewUnusedParameter** | Test mock functions | Mock functions must match signature | ✅ Expected - necessary for mocking |
-| **PSUseShouldProcessForStateChangingFunctions** | MedocUpdateCheck.psm1 (Find-LastUpdateOperation function) | Helper function, not state-changing | ✅ Expected - helpers don't need ShouldProcess |
+| **PSUseShouldProcessForStateChangingFunctions** | MedocUpdateCheck.psm1 (`New-OutcomeObject`, `New-EventLogHandle`) | Helpers that only create objects in memory | ✅ Expected - helpers don't need ShouldProcess |
 
 **Important:** These are style warnings, not errors. They don't affect functionality or
 security. The project legitimately needs `Write-Host` for interactive scripts and status
 messages with colors.
 
 **CI/CD Behavior:** GitHub Actions only fails on PSScriptAnalyzer **Errors**, not warnings.
-See AGENTS.md for complete list of expected warnings.
+See "Expected Warnings in This Project" in [AGENTS-TESTING.md](AGENTS-TESTING.md).
 
 #### Other Checks
 
@@ -1200,9 +1163,8 @@ See AGENTS.md for complete list of expected warnings.
 # Run Pester tests
 ./tests/Run-Tests.ps1
 
-# Check markdown (requires Node.js)
-npm install -g markdownlint-cli
-markdownlint "**/*.md"
+# Check markdown (requires Node.js, installs nothing globally)
+npx markdownlint-cli2 "**/*.md"
 ```
 
 ---
@@ -1276,12 +1238,15 @@ function Test-UpdateOperationSuccess {
     .DESCRIPTION
         Analyzes both Planner.log and update log files (update_YYYY-MM-DD.log
         or multi-phase update=PID_YYYY-MM-DD.log) to detect
-        and validate successful update completion via three-phase validation
-        (infrastructure ready, service restarted, version confirmed).
+        and validate the last update operation by two markers: version
+        confirmation and completion.
 
     .PARAMETER MedocLogsPath
         Path to the M.E.Doc logs directory containing Planner.log and
         update log files (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log).
+
+    .PARAMETER SinceTime
+        Optional: only look for updates at or after this time (checkpoint).
 
     .PARAMETER EncodingCodePage
         Log file encoding code page (default: 1251 for Windows-1251/Cyrillic).
@@ -1289,14 +1254,15 @@ function Test-UpdateOperationSuccess {
     .OUTPUTS
         [System.Collections.Hashtable] with keys:
         - Success: [bool] Update completed successfully with both markers
-        - TargetVersion: [string] Updated version number (e.g., "11.02.186")
+        - ToVersion: [string] Updated version number (e.g., "11.02.186")
+        - TargetVersion: [string] Last part of ToVersion (e.g., "186")
         - UpdateTime: [datetime] When update started in Planner.log
         - UpdateLogPath: [string] Path to the update log file (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log)
         - MarkerVersionConfirm: [bool] Version marker found
         - MarkerCompletionMarker: [bool] Completion marker found
         - Reason: [string] Human-readable status message
 
-        Always returns a hashtable with Status/ErrorId/Success properties.
+        Always returns a hashtable with Status and ErrorId. NoUpdate and Error add only Message.
         Status values: Success, Failed, NoUpdate, or Error.
 
     .EXAMPLE
@@ -1336,7 +1302,7 @@ function Test-UpdateOperationSuccess {
 try {
     $response = Invoke-RestMethod -Uri $telegramUrl `
         -Method Post `
-        -Body ($payload | ConvertTo-Json) `
+        -Body @{ chat_id = $chatId; text = $message } `
         -ErrorAction Stop
 
     Write-EventLogEntry -Message "Telegram notification sent successfully" `
@@ -1385,14 +1351,14 @@ Write-EventLogEntry -Message $infoMsg `
     -EventType "Information" `
     -EventId ([MedocEventId]::Success)
 
-# Also write to stdout for manual run visibility (helpful context)
+# In scripts (not in lib/), also write to stdout for manual runs
 Write-Host "✅ $infoMsg"
 ```
 
-#### Infrastructure Warnings (Event Log only, no console)
+#### Infrastructure Warnings (console only, no Event Log)
 
 ```powershell
-# Pattern: Event Log only for Event Log infrastructure issues
+# Pattern: Console warning only for Event Log infrastructure issues
 # (These are operational details, not application errors)
 try {
     [System.Diagnostics.EventLog]::CreateEventSource($EventLogSource, $EventLogName)
@@ -1413,11 +1379,11 @@ try {
 
 **Benefits:**
 
-1. Scheduled task: Errors always queryable via Event Log (no debugging blind spots)
+1. Scheduled task: Errors queryable via Event Log. Exception: if `Run.ps1` fails before the module loads (missing or broken
+   config), only exit code 1 remains
 2. Manual run: User sees both Event Log entries PLUS console feedback (immediate help)
 3. Consistency: Same behavior whether running automated or manually
-4. Auditability: All errors permanently recorded in Event Log
-5. Debuggability: Problems never "disappear" into lost stderr streams
+4. Auditability: Module errors are recorded in Event Log
 
 ### Pattern 3: Configuration Validation
 
@@ -1437,18 +1403,18 @@ function Invoke-MedocUpdateCheck {
     )
 
     # Validate required keys
-    $requiredKeys = @('ServerName', 'MedocLogsPath', 'BotToken', 'ChatId', 'CheckpointFile')
+    $requiredKeys = @('ServerName', 'MedocLogsPath', 'BotToken', 'ChatId')
     foreach ($key in $requiredKeys) {
         if ($key -notin $Config.Keys -or [string]::IsNullOrWhiteSpace($Config[$key])) {
             Write-Error "Missing or empty required config key: $key"
-            return $null
+            return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigMissingKey) -NotificationSent:$false -UpdateResult $null)
         }
     }
 
     # Validate paths
     if (-not (Test-Path $Config.MedocLogsPath)) {
         Write-Error "M.E.Doc logs directory not found: $($Config.MedocLogsPath)"
-        return $null
+        return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigInvalidValue) -NotificationSent:$false -UpdateResult $null)
     }
 
     # Continue with implementation...
@@ -1487,12 +1453,12 @@ Describe "Test-UpdateOperationSuccess" {
             $result = Test-UpdateOperationSuccess -MedocLogsPath $logsPath
 
             # Assert
-            $result.TargetVersion | Should -Match "^\d+\.\d+\.\d+$"
+            $result.ToVersion | Should -Match "^\d+\.\d+\.\d+$"
         }
     }
 
     Context "Error Handling" {
-        It "Should return null when logs directory doesn't exist" {
+        It "Should return Error when logs directory doesn't exist" {
             # Arrange
             $logsPath = "C:\NonExistent\Path\Logs"
 
@@ -1500,7 +1466,7 @@ Describe "Test-UpdateOperationSuccess" {
             $result = Test-UpdateOperationSuccess -MedocLogsPath $logsPath -ErrorAction SilentlyContinue
 
             # Assert
-            $result | Should -BeNullOrEmpty
+            $result.Status | Should -Be "Error"
         }
     }
 }
@@ -1508,7 +1474,7 @@ Describe "Test-UpdateOperationSuccess" {
 
 ### Pattern 5: Markdown Section with Code Examples
 
-```markdown
+````markdown
 ## Testing Update Detection
 
 To test the update detection logic, use the 2-marker test data:
@@ -1519,7 +1485,7 @@ $result = Test-UpdateOperationSuccess `
     -EncodingCodePage 1251
 
 Write-Host "Update detected: $($result.Success)"
-Write-Host "Version: $($result.TargetVersion)"
+Write-Host "Version: $($result.ToVersion)"
 Write-Host "All markers confirmed: $($result.MarkerVersionConfirm -and $result.MarkerCompletionMarker)"
 ```
 
@@ -1531,7 +1497,8 @@ Write-Host "All markers confirmed: $($result.MarkerVersionConfirm -and $result.M
 | No Updates | failure-no-update-detected | Status = "NoUpdate", ErrorId = NoUpdate (1001) |
 | Missing Version Marker | failure-missing-version-marker | Status = "Failed", Success = $false (version marker missing) |
 | Missing Completion Marker | failure-missing-completion-marker | Status = "Failed", Success = $false (completion marker missing) |
-| No Update Log | failure-no-update-log | Status = "NoUpdate" or "Failed" (no update log file in either format) |
+| No Update Log | failure-no-update-log | Status = "Failed", ErrorId = UpdateLogMissing (1201) |
+````
 
 ---
 
@@ -1546,8 +1513,8 @@ For new PowerShell files:
   ✓ Follows naming conventions
   ✓ No hardcoded values
   ✓ Error handling implemented
-  ✓ No PSScriptAnalyzer warnings
-  ✓ Validated with: pwsh -NoProfile -Command "Test-Path './filename.ps1'"
+  ✓ No PSScriptAnalyzer errors
+  ✓ Validated with: pwsh ./utils/Validate-Scripts.ps1
 
 For new tests:
   ✓ Uses Describe/Context/It structure
@@ -1575,7 +1542,7 @@ For configuration:
 | Issue | Solution |
 |-------|----------|
 | Markdown lint warnings | Run markdownlint, fix MD022, MD031, MD032, MD034, MD040, MD012 |
-| PSScriptAnalyzer errors | Run `Invoke-ScriptAnalyzer`, fix warnings before committing |
+| PSScriptAnalyzer errors | Run `Invoke-ScriptAnalyzer`, fix errors before committing |
 | Test failures | Check test data paths, verify encoding (1251), ensure sample files exist |
 | Encoding problems | Use `GetEncoding(1251)` for M.E.Doc logs, test with Ukrainian text |
 | Module not loading | Verify `#Requires` directive, check file path, ensure proper export list |
@@ -1620,7 +1587,7 @@ git status
 
 **Verify:**
 
-- ☐ All tests passing (201+ expected)
+- ☐ All tests passing (`./tests/Run-Tests.ps1`)
 - ☐ Working tree clean
 - ☐ On main branch
 - ☐ Up to date with remote
@@ -1633,15 +1600,15 @@ git status
 ```powershell
 $version = "v1.1.0"
 $message = @"
-Release $version: Brief description
+Release ${version}: Brief description
 
 Changes:
 - Feature/fix 1
 - Feature/fix 2
 
 Quality:
-- All tests passing (201+ tests)
-- Code coverage maintained (75%+)
+- All tests passing
+- Code coverage of lib/ at or above the project minimum
 - GitHub Actions CI/CD passing
 "@
 
@@ -1672,7 +1639,7 @@ git tag -l | grep $version
 
 ```powershell
 gh release create $version `
-  --title "$version: Title" `
+  --title "${version}: Title" `
   --notes "Release notes text here"
 ```
 
@@ -1760,12 +1727,7 @@ git tag -l | grep v1.1.0  # Should be empty
 
 ### For Operators: How to Download Releases
 
-Recommended: use the GitHub API approach in DEPLOYMENT.md for a quick,
-consistent setup. Other methods (manual ZIP, Git) are acceptable if your
-environment prefers them—just follow the validation steps afterward.
-
-- See DEPLOYMENT.md → "Section 1: Quick Start: Getting the Code".
-- Benefit: minimal steps to fetch the latest release directly on the server.
+Download the latest release ZIP. See [DEPLOYMENT.md - Getting the Code](DEPLOYMENT.md#1-getting-the-code).
 
 For developers only (not for production operators):
 
@@ -1788,7 +1750,7 @@ git checkout v1.0.0  # or any version
 - **Pester Questions**: See [Pester docs](https://pester.dev/)
 - **Markdown Lint**: Check [markdownlint rules](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md)
 - **Architecture Questions**: Review project [README.md](README.md) and this document
-- **Test Data**: See [TESTING.md - Test Data & Encoding](TESTING.md#test-data--encoding) for format documentation
+- **Test Data**: See [TESTING.md - Test Data](TESTING.md#test-data) for format documentation
 - **Release Process**: Refer to [Release Process for Maintainers](#release-process-for-maintainers) above
 
 ---
@@ -1811,7 +1773,7 @@ This project requires **PowerShell 7.0 or later**. PowerShell 7 removed many leg
 | `Get-EventLog` | Use `Get-WinEvent -FilterHashtable` | Cmdlet removed in PS7+ |
 | `Write-EventLog` | Use `[System.Diagnostics.EventLog]::WriteEntry()` | Cmdlet removed in PS7+ |
 | `New-EventLog` | Use `[System.Diagnostics.EventLog]::CreateEventSource()` | Cmdlet removed in PS7+ |
-| `Clear-EventLog` | Use `[System.Diagnostics.EventLog]::Clear()` | Cmdlet removed in PS7+ |
+| `Clear-EventLog` | Use `[System.Diagnostics.EventLog]::new('Application').Clear()` | Cmdlet removed in PS7+ |
 
 **This Project:** Uses .NET `System.Diagnostics.EventLog` class instead ✅
 
@@ -1855,7 +1817,8 @@ $msg = "Server: $name Status: $status"
 
 ### ✅ Modern PowerShell 7+ Features - USE THESE
 
-See [AGENTS.md - PowerShell 7+ Features for Code Generation](AGENTS.md#powershell-7-features-for-code-generation) for detailed guidance on:
+See [AGENTS-CODE-STANDARDS.md - PowerShell 7+ Features for Code Generation](AGENTS-CODE-STANDARDS.md#powershell-7-features-for-code-generation)
+for detailed guidance on:
 
 1. **String Interpolation** - Clean, readable strings
 2. **Ternary Operator** - Concise conditionals
@@ -1880,8 +1843,9 @@ Before submitting code, verify:
 ```powershell
 # Search for removed cmdlets in your changes
 $removed = @('Get-EventLog', 'Write-EventLog', 'New-EventLog', 'Get-WmiObject')
+$files = (Get-ChildItem -Path . -Recurse -Include *.ps1, *.psm1).FullName
 $removed | ForEach-Object {
-    if (Select-String -Path *.ps1 -Pattern $_ -Quiet) {
+    if (Select-String -Path $files -Pattern $_ -Quiet) {
         Write-Warning "Found removed cmdlet: $_"
     }
 }
