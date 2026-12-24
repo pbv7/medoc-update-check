@@ -411,10 +411,10 @@ function Test-UpdateState {
     $message = if ($bothMarkersPresent) {
         "Update completed successfully with both required markers"
     } else {
-        "Missing required markers: " + @(
+        "Missing required markers: " + (@(
             $markerResult.VersionConfirm ? $null : "Version confirmation"
             $markerResult.CompletionMarker ? $null : "Completion marker"
-        ) | Where-Object { $_ } | Join-String -Separator " and "
+        ) | Where-Object { $_ } | Join-String -Separator " and ")
     }
 
     return @{

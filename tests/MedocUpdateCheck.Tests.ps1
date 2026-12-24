@@ -1923,6 +1923,16 @@ Describe "Test-UpdateState - Marker Classification Logic" {
             # Completion marker missing means operation not found
             $result.Status | Should -Be "Failed"
         }
+
+        It "Should name both markers when both are missing" {
+            $updateLogPath = Join-Path $script:testDataDir "success-both-markers" "update_2025-10-23.log"
+            $logContent = Get-Content -Path $updateLogPath -Raw -Encoding 'Windows-1251'
+            $logContent = $logContent -replace 'Версія програми', 'Removed' -replace 'Завершення роботи, операція "Оновлення"', 'Removed'
+
+            $result = Test-UpdateState -UpdateLogContent $logContent -TargetVersion "186"
+
+            $result.Message | Should -Be "Missing required markers: Version confirmation and Completion marker"
+        }
     }
 
     Context "Target version matching" {
