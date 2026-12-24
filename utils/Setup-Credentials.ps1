@@ -43,7 +43,7 @@
     # Interactive mode - prompts for credentials and creates certificate if needed
 
 .EXAMPLE
-    .\Setup-Credentials.ps1 -BotToken "123456:ABC..." -ChatId "-1002825825746"
+    .\Setup-Credentials.ps1 -BotToken "123456:ABC..." -ChatId "-1001234567890"
     # Non-interactive mode - useful for scripted deployment
 
 .NOTES
@@ -306,7 +306,7 @@ if (-not $ChatId) {
     Write-Host ""
     Write-Host "Enter Telegram Chat ID:"
     Write-Host "For private chat: positive number (e.g., 123456789)"
-    Write-Host "For channel: negative number (e.g., -1002825825746)"
+    Write-Host "For channel: negative number (e.g., -1001234567890)"
     Write-Host ""
     $ChatId = Read-Host "Chat ID"
 }

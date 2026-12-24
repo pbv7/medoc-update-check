@@ -8,7 +8,7 @@ Automated script to monitor M.E.Doc server updates and send Telegram notificatio
 
 **This tool requires PowerShell 7.0 or later.** PowerShell 5.1 is not supported.
 
-**Why?** PowerShell 5.1 reached end-of-support in 2019. PowerShell 7+ is actively maintained by Microsoft with security updates and modern features.
+**Why?** The scripts use PowerShell 7 syntax and cmdlets that Windows PowerShell 5.1 does not have.
 
 **Installation:** Follow Microsoft's official [PowerShell Installation Guide](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows).
 
@@ -19,7 +19,7 @@ pwsh -Command '$PSVersionTable.PSVersion'
 # Expected output: 7.x or higher
 ```
 
-If PowerShell 7+ is not found when running `Setup-ScheduledTask.ps1`, the script will fail with a clear error directing you to install it.
+In Windows PowerShell 5.1 the scripts stop with a `#Requires` version error. Run them in `pwsh`.
 
 ## ⚠️ Testing & Platform Support Note
 
@@ -29,8 +29,8 @@ If PowerShell 7+ is not found when running `Setup-ScheduledTask.ps1`, the script
 
 **Testing Coverage:**
 
-- ✅ Comprehensive testing on macOS/Linux (CI/CD pipeline)
-- ⚠️ Limited testing on Windows (production usage only on developer's servers)
+- ✅ Automated tests run on Windows (GitHub Actions)
+- ⚠️ Limited testing on real servers (production usage only on developer's servers)
 - ⚠️ Windows-specific features (Event Log, Task Scheduler) need broader user validation
 
 **If you use this on Windows servers:** Please report any issues you encounter.
@@ -80,9 +80,10 @@ For complete step-by-step deployment instructions, see [DEPLOYMENT.md](DEPLOYMEN
 
 Choose one method:
 
-- **Automatic download on target server:** Use the API-based approach in [DEPLOYMENT.md - Section 1, Option A](DEPLOYMENT.md#option-a-download-automatically-recommended-for-remote-servers)
-- **Manual download:** Download from [Latest Release](https://github.com/pbv7/medoc-update-check/releases/latest)
+- **Download:** Get the ZIP from [Latest Release](https://github.com/pbv7/medoc-update-check/releases/latest)
 - **Copy from local machine:** Use robocopy or RDP file transfer
+
+See [DEPLOYMENT.md - Getting the Code](DEPLOYMENT.md#1-getting-the-code) for details.
 
 ### 2. Setup Credentials (SYSTEM User Compatible)
 
@@ -90,9 +91,12 @@ Choose one method:
 encrypted with CMS (Cryptographic Message Syntax) using a self-signed LocalMachine
 certificate and can be read by SYSTEM user in Task Scheduler.
 
-Run as Administrator on the target server:
+Open PowerShell 7 (`pwsh`) as Administrator on the target server:
 
 ```powershell
+# Allow the scripts in this window only (the server's policy stays unchanged)
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+
 cd C:\Apps\medoc-update-check
 .\utils\Setup-Credentials.ps1
 ```
@@ -104,12 +108,12 @@ This will:
 - ✅ Encrypt credentials using CMS with 2048-bit RSA key
 - ✅ Save to `$env:ProgramData\MedocUpdateCheck\credentials\telegram.cms`
 - ✅ Restrict file permissions (SYSTEM + Administrators only)
-- ✅ Certificate auto-rotates if expiring (< 30 days)
+- ✅ Replace the certificate if it expires within 30 days (checked only when you run this script)
 
 **Non-interactive setup** (for scripted deployment):
 
 ```powershell
-.\utils\Setup-Credentials.ps1 -BotToken "123456:ABC..." -ChatId "-1002825825746"
+.\utils\Setup-Credentials.ps1 -BotToken "123456:ABC..." -ChatId "-1001234567890"
 ```
 
 ### 3. Configure for Your Servers
@@ -132,11 +136,11 @@ The config file includes:
 
 ```powershell
 # ServerName auto-detection (default, recommended)
-# Strategy: Check in order (first match wins):
-# 1. $env:MEDOC_SERVER_NAME environment variable (if set by admin/automation)
-# 2. $env:COMPUTERNAME - Windows hostname (fallback)
-# 3. Explicit override (uncomment if you need custom name):
+# Priority (first match wins):
+# 1. Explicit override (uncomment if you need custom name):
 # $serverName = "MY_SERVER_NAME"
+# 2. $env:MEDOC_SERVER_NAME environment variable (if set by admin/automation)
+# 3. $env:COMPUTERNAME - Windows hostname (fallback)
 
 # Credentials are automatically loaded from encrypted CMS file:
 # $env:ProgramData\MedocUpdateCheck\credentials\telegram.cms
@@ -145,6 +149,9 @@ The config file includes:
 Minimal config needed:
 
 ```powershell
+$telegramCredsPath = "$env:ProgramData\MedocUpdateCheck\credentials\telegram.cms"
+$telegramCreds = & "$PSScriptRoot\..\utils\Get-TelegramCredentials.ps1" -Path $telegramCredsPath
+
 $config = @{
     ServerName = $env:COMPUTERNAME  # Auto-detected
     MedocLogsPath = "D:\MedocSRV\LOG"  # Directory containing the Planner and update log files
@@ -227,10 +234,12 @@ Each server config is created by copying `configs/Config.template.ps1` and custo
 
 When `LastRunFile` is not specified, the script automatically generates the checkpoint filename by sanitizing the `ServerName`:
 
-- **Sanitization Rule:** Non-alphanumeric characters (except hyphens) are replaced with underscores
+- **Sanitization Rule:** Letters (including Cyrillic), digits, underscores and hyphens are kept; spaces are replaced with underscores
   - Example: `MEDOC-SRV01` → `last_run_MEDOC-SRV01.txt` (hyphen preserved)
-  - Example: `MEDOC@SRV#01` → `last_run_MEDOC_SRV_01.txt` (@ and # replaced)
-  - Example: `СервМедок` (Cyrillic) → `last_run________________.txt` (each character replaced)
+  - Example: `MAIN OFFICE` → `last_run_MAIN_OFFICE.txt` (space replaced)
+  - Example: `СервМедок` (Cyrillic) → `last_run_СервМедок.txt` (kept)
+- **Allowed in `ServerName`:** letters, digits, underscores, hyphens and spaces. Other characters (such as `@` or `#`) are
+  rejected with Event ID 1101
 
 - **Directory (Windows):** `$env:ProgramData\MedocUpdateCheck\checkpoints\`
   - Default: `C:\ProgramData\MedocUpdateCheck\checkpoints\`
@@ -238,9 +247,7 @@ When `LastRunFile` is not specified, the script automatically generates the chec
   - `$XDG_DATA_HOME/MedocUpdateCheck/checkpoints/` if XDG_DATA_HOME is set
   - Otherwise: `$HOME/.local/share/MedocUpdateCheck/checkpoints/`
 - **Auto-created:** Directory and file are automatically created on first run
-- **Permissions (Windows):** Restricted to SYSTEM user and Administrators
-
-This ensures ServerName can contain special characters without causing file system errors.
+- **Permissions (Windows):** Inherited from `$env:ProgramData` (the script does not restrict them)
 
 ## Getting Telegram Credentials
 
@@ -266,8 +273,8 @@ For comprehensive instructions on obtaining and securely storing Telegram creden
 - Add bot to channel/group as administrator
 - Send message to channel
 - Visit: `https://api.telegram.org/bot{YOUR_BOT_TOKEN}/getUpdates`
-- Channel ID format: negative number (e.g., `-1002825825746`)
-- Copy the chat ID from response and use in Config.ps1
+- Channel ID format: negative number (e.g., `-1001234567890`)
+- Copy the chat ID from the response
 
 **Next:** Use `Setup-Credentials.ps1` to securely encrypt these values (see [SECURITY.md](SECURITY.md#secure-credential-storage-system-user-compatible))
 
@@ -278,18 +285,20 @@ For comprehensive instructions on obtaining and securely storing Telegram creden
 ```powershell
 # Run with your config using server's hostname
 .\Run.ps1 -ConfigPath ".\configs\Config-$env:COMPUTERNAME.ps1"
-
-# Or with verbose output
-.\Run.ps1 -ConfigPath ".\configs\Config-$env:COMPUTERNAME.ps1" -Verbose
 ```
+
+The exit code is in `$LASTEXITCODE` (see [Exit Codes](#exit-codes)).
 
 ### Windows Event Log (when run from Task Scheduler)
 
-All actions are logged to Windows Event Log. View events in Event Viewer:
+Check results and errors are written to Windows Event Log. View events in Event Viewer:
 
 ```text
 Event Viewer → Windows Logs → Application → Filter by Source: "M.E.Doc Update Check"
 ```
+
+If the exit code is 1 and there is no event, the script stopped before the module was loaded (for example, the config file
+was not found). Run `Run.ps1` manually to see the error.
 
 **Event ID Reference:**
 
@@ -320,24 +329,17 @@ When monitoring multiple M.E.Doc servers from one location:
 robocopy "C:\Source\MedocUpdateCheck" "\\YOUR_SERVER_NAME\C$\Script\MedocUpdateCheck" /E
 ```
 
-Then create multiple Task Scheduler tasks, each pointing to a different config:
+**Set a unique `$serverName` in each config.** The checkpoint file is named after it, so configs with the same name share one
+checkpoint and updates are missed.
+
+Then create one Task Scheduler task per config, each with its own `-TaskName`:
 
 ```powershell
-# Task 1: Main Office at 5:10 AM
-Register-ScheduledTask -TaskName "M.E.Doc Check - MainOffice" `
-    -Action (New-ScheduledTaskAction -Execute 'powershell.exe' `
-        -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Script\MedocUpdateCheck\Run.ps1" -ConfigPath ".\configs\Config-MainOffice.ps1"' `
-        -WorkingDirectory 'C:\Script\MedocUpdateCheck') `
-    -Trigger (New-ScheduledTaskTrigger -Daily -At 5:10AM) `
-    -RunLevel Highest
+# Task 1: Main Office at 05:10
+.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-MainOffice.ps1" -TaskName "M.E.Doc Check - MainOffice" -ScheduleTime "05:10"
 
-# Task 2: Warehouse at 5:15 AM
-Register-ScheduledTask -TaskName "M.E.Doc Check - Warehouse" `
-    -Action (New-ScheduledTaskAction -Execute 'powershell.exe' `
-        -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Script\MedocUpdateCheck\Run.ps1" -ConfigPath ".\configs\Config-Warehouse.ps1"' `
-        -WorkingDirectory 'C:\Script\MedocUpdateCheck') `
-    -Trigger (New-ScheduledTaskTrigger -Daily -At 5:15AM) `
-    -RunLevel Highest
+# Task 2: Warehouse at 05:15
+.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-Warehouse.ps1" -TaskName "M.E.Doc Check - Warehouse" -ScheduleTime "05:15"
 ```
 
 ### Each Server on Its Own Computer
@@ -359,27 +361,37 @@ robocopy "C:\Source\MedocUpdateCheck" "\\WAREHOUSE\C$\Script\MedocUpdateCheck" /
 
 When ready to manage code from one location:
 
-- Place `lib/MedocUpdateCheck.psm1` on SMB share
-- Each server keeps only `Run.ps1` and `configs/`
+- Place the `lib/` folder (both modules) on SMB share
+- Each server keeps `Run.ps1`, `configs/` and `utils/`
 - Module references network path
 - Single code update affects all servers
 
 ## Troubleshooting
 
+### "Not Digitally Signed" Error
+
+Windows blocks unsigned scripts that you start by hand. The scheduled task is not affected. Allow them in the current window only:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+```
+
+Keep `-Scope Process`: without it, the command changes the policy for the whole server. A policy set through Group Policy overrides it.
+
 ### Script Won't Run from Task Scheduler
 
-- ✓ Check `last_run.txt` has write permissions
+- ✓ Check that `$env:ProgramData\MedocUpdateCheck\checkpoints\last_run_<ServerName>.txt` can be written
 - ✓ Check log file path is accessible from that server
 - ✓ Check bot token and chat ID are correct
 - ✓ Run task as SYSTEM or elevated account
 
 ### No Messages in Telegram
 
-- Check bot token in Config.ps1 is correct and not expired
+- Re-run `Setup-Credentials.ps1` if the bot token or chat ID may be wrong
 - Check chat ID is correct (test manually with curl or Postman)
 - Verify bot has permission to send messages to the chat/channel
 - Check Windows Event Log for errors (see SECURITY.md - Event ID Reference for complete list)
-- Test API manually: Replace `{TOKEN}` and `{CHAT_ID}` with actual values:
+- Test API manually: Replace `{YOUR_BOT_TOKEN}` and `{YOUR_CHAT_ID}` with actual values:
 
   ```bash
   curl https://api.telegram.org/bot{YOUR_BOT_TOKEN}/sendMessage -d chat_id={YOUR_CHAT_ID} -d text="test"
@@ -393,9 +405,9 @@ When ready to manage code from one location:
 
 ### Module Load Errors
 
-- Ensure `lib` folder exists with `MedocUpdateCheck.psm1`
+- Ensure `lib` folder exists with `MedocUpdateCheck.psm1` and `ConfigValidation.psm1`
 - Check file is not corrupted
-- Try: `Test-ModuleManifest ".\lib\MedocUpdateCheck.psm1"`
+- Try: `Import-Module ".\lib\MedocUpdateCheck.psm1" -Force`
 
 ## Manual Testing
 
@@ -404,7 +416,7 @@ When ready to manage code from one location:
 cd "C:\Script\MedocUpdateCheck"
 
 # Test configuration loads correctly
-. ".\Config.ps1"
+. ".\configs\Config-$env:COMPUTERNAME.ps1"
 $config
 
 # Test module loads
@@ -517,8 +529,9 @@ Checked: 28.10.2025 11:50:06
 
 The reason explains which markers were missing:
 
-- "Missing version marker" - Update completed but version confirmation not found
-- "Missing completion marker" - Update operation did not finish properly
+- "Missing required markers: Version confirmation" - Update completed but version confirmation not found
+- "Missing required markers: Completion marker" - Update operation did not finish properly
+- "Update log file not found (...)" - M.E.Doc downloaded the update, but no log of the upgrade exists
 
 Windows Event Log receives additional details with marker status for automated alerting.
 
@@ -531,7 +544,7 @@ Checked: 28.10.2025 12:33:45
 
 ## Module Functions
 
-The M.E.Doc Update Check module exports 10 public functions for use in custom scripts:
+The M.E.Doc Update Check module exports these functions for use in custom scripts:
 
 ### Core Functions
 
@@ -545,15 +558,15 @@ Returns status object with fields:
 - For **NoUpdate**: Minimal (Status + ErrorId + message)
 - For **Error**: Status + ErrorId + error Message
 
-Supports checkpoint filtering (since parameter) to avoid processing same updates twice.
+Supports checkpoint filtering (`-SinceTime` parameter) to avoid processing same updates twice.
 
 **`Invoke-MedocUpdateCheck`** - Main orchestration function
 
 - Calls Test-UpdateOperationSuccess to get update status
 - Formats messages for Telegram and Event Log based on status
+- Saves the checkpoint, then sends the Telegram notification
 - Writes to Windows Event Log with appropriate EventId (using MedocEventId enum)
-- Sends Telegram notification with formatted message
-- Returns $true on success, $false on error
+- Returns an object with `Outcome` ("Success", "NoUpdate", "UpdateFailed" or "Error"), `EventId`, `NotificationSent` and `UpdateResult`
 
 ### Formatting Functions
 
@@ -563,7 +576,7 @@ Returns based on status:
 
 - **Success**: `✅ UPDATE OK | ServerName\nVersion: X → Y\nStarted: time\nCompleted: time\nDuration: X min Y sec\nChecked: time`
 - **NoUpdate**: `ℹ️ NO UPDATE | ServerName\nChecked: time` (informational, not an error)
-- **Failed/Error**: `❌ UPDATE FAILED | ServerName\nVersion: X → Y\nStarted: time\nFailed at: time\nReason: [reason]\nChecked: time`
+- **Failed**: `❌ UPDATE FAILED | ServerName\nVersion: X → Y\nStarted: time\nFailed at: time\nReason: [reason]\nChecked: time`
 
 **`Format-UpdateEventLogMessage`** - Creates Event Log entry text based on status
 
@@ -571,7 +584,10 @@ Returns key=value format based on status:
 
 - **Success**: `Server=X | Status=UPDATE_OK | FromVersion=X | ToVersion=Y | UpdateStarted=time | UpdateCompleted=time | Duration=X | CheckTime=time`
 - **NoUpdate**: `Server=X | Status=NO_UPDATE | CheckTime=time`
-- **Error**: `Server=X | Status=UPDATE_FAILED | FromVersion=X | ToVersion=Y | Reason=[error] | CheckTime=time`
+- **Failed**: `Server=X | Status=UPDATE_FAILED | FromVersion=X | ToVersion=Y | UpdateStarted=time | MarkerV=... |
+  MarkerC=... | OpFound=... | Reason=[reason] | CheckTime=time`
+
+Errors are logged as plain text and are not sent to Telegram.
 
 ### Utility Functions
 
@@ -579,7 +595,6 @@ Returns key=value format based on status:
 
 - Parses version strings like "11.02.185-11.02.186.upd"
 - Returns object with FromVersion and ToVersion properties
-- Used internally by Test-UpdateOperationSuccess
 
 **`Write-EventLogEntry`** - Writes messages to Windows Event Log with structured EventId
 
@@ -599,7 +614,7 @@ All Event Log entries use standardized EventIDs for monitoring and troubleshooti
 |---|---|---|
 | **1000** | ✅ Info | Update completed successfully |
 | **1001** | ℹ️ Info | No update detected (normal) |
-| **1100-1101** | ❌ Error | Configuration errors |
+| **1100-1101** | ❌ Error | Configuration errors (1101 is a warning for an unsupported `EncodingCodePage`) |
 | **1200-1204** | ❌ Error | Filesystem/environment errors |
 | **1302** | ❌ Error | Update validation failures |
 | **1400-1401** | ❌ Error | Telegram/notification errors |
@@ -668,11 +683,11 @@ Common terms used throughout this project and documentation:
 
 - **Event Log Message** - Structured key=value format message written to Windows Event Log (machine-readable, for compliance)
 
-- **Checkpoint / Checkpoint File** - Stores timestamp of last successful run to prevent
-  duplicate Telegram notifications
+- **Checkpoint / Checkpoint File** - Stores timestamp of the last completed check (also after a
+  failed update or a failed Telegram send) to prevent duplicate Telegram notifications
 
 - **Config File** - Server-specific configuration file (Config-ComputerName.ps1) containing
-  server name, Telegram credentials, log file paths
+  server name and log path; Telegram credentials are loaded from the encrypted file
 
 - **CMS / Cryptographic Message Syntax** - Certificate-based encryption method used to encrypt
   Telegram credentials at machine level (supported by Windows Task Scheduler SYSTEM user)
@@ -712,4 +727,4 @@ This project includes a [NOTICE](NOTICE) file with additional information about 
 - **1** — Operational or configuration error
 - **2** — Update detected but validation failed
 
-Operators should configure alerts on exit codes 1 and 2. For detailed documentation, see [DEPLOYMENT.md - Exit Codes for Scheduling/Monitoring](DEPLOYMENT.md#exit-codes-for-schedulingmonitoring).
+Operators should configure alerts on exit codes 1 and 2. For detailed documentation, see [DEPLOYMENT.md - Exit Codes for Task Scheduler Alerts](DEPLOYMENT.md#exit-codes-for-task-scheduler-alerts).

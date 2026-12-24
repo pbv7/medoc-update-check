@@ -123,14 +123,18 @@ robocopy "C:\Apps\medoc-update-check" "\\TARGET_SERVER\C$\Apps\medoc-update-chec
 
 **References:**
 
-- See [README.md - Quick Start - Step 1](README.md#1-copy-folder-to-server)
+- See [README.md - Quick Start - Step 1](README.md#1-get-the-code)
 
 ### ☐ Step 2: Setup Credentials Securely
 
 Run on the target server as Administrator:
 
 ```powershell
-# Open PowerShell as Administrator
+# Open PowerShell 7 (pwsh) as Administrator
+
+# Allow the scripts in this window only (the server's policy stays unchanged)
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+
 cd C:\Apps\medoc-update-check
 
 # Interactive mode (prompts for credentials)
@@ -139,6 +143,9 @@ cd C:\Apps\medoc-update-check
 # OR non-interactive mode
 .\utils\Setup-Credentials.ps1 -BotToken "YOUR_BOT_TOKEN" -ChatId "YOUR_CHAT_ID"
 ```
+
+Repeat the `Set-ExecutionPolicy` line in every new window before you run a script from the steps below. Without it, Windows can
+refuse to start the script ("not digitally signed"). Keep `-Scope Process`, or the change applies to the whole server.
 
 #### Verify Setup
 
@@ -212,7 +219,7 @@ This automatically creates descriptive filenames that identify which config belo
 
 **References:**
 
-- See [SECURITY.md - Server Name Auto-Detection](SECURITY.md#server-name-auto-detection)
+- See [SECURITY.md - Server Name Configuration Strategy](SECURITY.md#server-name-configuration-strategy)
 - See [README.md - Quick Start - Step 3](README.md#3-configure-for-your-servers)
 
 ### ☐ Step 4: Test Manually
@@ -249,7 +256,7 @@ Get-WinEvent -FilterHashtable @{
 
 **References:**
 
-- See [README.md - Step 5: Test Scheduled Task](README.md#step-5-test-scheduled-task)
+- See [README.md - Manual Testing](README.md#manual-testing)
 - See [README.md - Troubleshooting](README.md#troubleshooting)
 
 ### ☐ Step 5: Create Scheduled Task
@@ -281,11 +288,11 @@ cd C:\Apps\medoc-update-check
 - ✅ Daily scheduled task
 - ✅ Runs at specified time (default: 08:00)
 - ✅ Runs as SYSTEM user with highest privileges
-- ✅ Auto-restarts if server reboots
+- ✅ Starts as soon as possible if the scheduled time was missed (for example, the server was off)
 
 **References:**
 
-- See [README.md - Step 6: Set Up Automated Scheduling](README.md#step-6-set-up-automated-scheduling)
+- See [README.md - Multiple Servers Setup](README.md#multiple-servers-setup)
 
 ### ☐ Step 6: Final Verification
 
@@ -318,7 +325,7 @@ TimeCreated  : 10/28/2025 08:05:23 AM
 ProviderName : M.E.Doc Update Check
 Id           : 1000
 LevelDisplayName : Information
-Message      : Server=MY-MEDOC-SERVER | Status=UPDATE_OK | FromVersion=11.02.183 | ToVersion=11.02.184 | UpdateStarted=28.10.2025 05:15:23 | UpdateCompleted=28.10.2025 05:17:20 | Duration=97 | CheckTime=28.10.2025 08:05:23
+Message      : Server=MY-MEDOC-SERVER | Status=UPDATE_OK | FromVersion=11.02.183 | ToVersion=11.02.184 | UpdateStarted=28.10.2025 05:15:23 | UpdateCompleted=28.10.2025 05:17:20 | Duration=117 | CheckTime=28.10.2025 08:05:23
 ```
 
 #### Success Indicators
@@ -361,6 +368,9 @@ If monitoring multiple servers, stagger task execution to avoid simultaneous API
 .\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-Branch.ps1" -ScheduleTime "05:20"
 ```
 
+These commands run on separate servers. If one server runs several configs, also give each task its own `-TaskName` and each
+config its own `$serverName` (see [README.md - Same Folder, Multiple Configs](README.md#same-folder-multiple-configs-recommended)).
+
 **References:**
 
 - See [README.md - Deploying to Multiple Servers](README.md#deploying-to-multiple-servers)
@@ -402,7 +412,7 @@ For detailed Event Log query guidance, see [TESTING.md - Event Log Test](TESTING
 
 #### What to Look For
 
-- ☐ Event ID 1000 appears regularly (both required markers confirmed)
+- ☐ One event per scheduled run: Event ID 1001 on normal days, 1000 after a confirmed update
 - ☐ No error Event IDs in unexpected patterns
 - ☐ Checkpoint files updated regularly in ProgramData
 - ☐ See [SECURITY.md - Event ID Reference](SECURITY.md#event-id-reference) for complete monitoring strategy
@@ -423,14 +433,15 @@ Get-Item "$env:ProgramData\MedocUpdateCheck\checkpoints\last_run_*"
 
 Verify alerting works by testing failure conditions:
 
-- ☐ Temporarily stop M.E.Doc service → verify error notification
-- ☐ Block Telegram API → verify error logged
-- ☐ Rename log file → verify "file not found" error
+- ☐ Block Telegram API → Event ID 1401 and exit code 1
+- ☐ Point `MedocLogsPath` in a test config to an empty folder → Event ID 1200 and exit code 1
+
+These errors do not reach Telegram. Watch the Event Log or the exit code.
 
 **References:**
 
 - See [README.md - Troubleshooting](README.md#troubleshooting)
-- See [SECURITY.md - Audit Trail](SECURITY.md#audit-trail)
+- See [SECURITY.md - Audit Trail & Event Log Monitoring](SECURITY.md#audit-trail--event-log-monitoring)
 
 ### ☐ Credential Rotation (If Needed)
 
@@ -470,14 +481,15 @@ If bot token needs rotation:
   - Requires investigation and remediation
 
 - **2** — Update detected but validation failed
-  - Update operation found in logs
-  - One or more required markers missing or version mismatch
+  - Update trigger found in the Planner logs
+  - One or more required markers missing, version mismatch, or no update log found
   - Critical condition requiring immediate investigation
   - May indicate incomplete update or infrastructure issue
 
 #### Recommended Alerting Strategy
 
-- Configure Task Scheduler to alert/restart on exit codes 1 and 2
+- Alert on exit codes 1 and 2
+- Do not restart automatically: the checkpoint is usually saved already, so a rerun reports NO UPDATE and hides the failure
 - Exit code 0 is expected for normal operations (Success or NoUpdate)
 - See [README.md - Exit Codes](README.md#exit-codes) for user-focused documentation
 - For full API details, see `Get-ExitCodeForOutcome` in [lib/MedocUpdateCheck.psm1](lib/MedocUpdateCheck.psm1)
@@ -513,7 +525,7 @@ If bot token needs rotation:
 - ☐ Manual test successful (Telegram message received)
 - ☐ Scheduled task created and configured
 - ☐ Final verification passed
-- ☐ Event Log shows Event ID 1000 (success)
+- ☐ Event Log shows Event ID 1000 (update confirmed) or 1001 (no update)
 
 #### Ready for Production When
 
