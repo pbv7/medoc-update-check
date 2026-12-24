@@ -425,6 +425,30 @@ Describe "Setup-ScheduledTask.ps1 - Task Scheduler Integration" {
     }
 }
 
+Describe "Validate-Config.ps1 - Configuration Validation" {
+    It "Should find a config by a path relative to the current PowerShell folder" {
+        $configDir = Join-Path $script:testTempDir "relative-config"
+        New-Item -ItemType Directory -Path $configDir -Force | Out-Null
+        Set-Content -Path (Join-Path $configDir "Config-TEST.ps1") -Value @"
+`$config = @{
+    ServerName    = "TEST-SERVER"
+    MedocLogsPath = "$configDir"
+    BotToken      = "123456789:ABCDEFGHijklmnopqrstuvwxyz123456789"
+    ChatId        = "12345"
+}
+"@
+
+        Push-Location $configDir
+        try {
+            $output = & (Join-Path $script:utilsDir "Validate-Config.ps1") -ConfigPath "./Config-TEST.ps1" 6>&1 | Out-String
+        } finally {
+            Pop-Location
+        }
+
+        $output | Should -Match "validation passed"
+    }
+}
+
 Describe "Validate-Scripts.ps1 - PowerShell Syntax Validation" {
     Context "Script discovery" {
         It "Should find all PowerShell script files" {
