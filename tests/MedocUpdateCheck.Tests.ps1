@@ -712,6 +712,36 @@ Describe "Error Handling and Edge Cases" {
             $result.ErrorId | Should -Be ([MedocEventId]::EncodingError)
         }
 
+        It "Should report an unreadable <Name> as a read error, not as a failed update" -TestCases @(
+            @{ Name = "update_2025-10-23.log" }
+            @{ Name = "update=10001_2025-10-23.log" }
+        ) {
+            $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("MedocUpdateCheck_Test_{0}" -f ([System.Guid]::NewGuid().ToString('N')))
+            New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+            $script:tempDirectories += $tempDir
+            $sourceDir = Join-Path $script:testDataDir "success-both-markers"
+            $logPath = Join-Path $tempDir $Name
+            Copy-Item (Join-Path $sourceDir "Planner.log") $tempDir
+            Copy-Item (Join-Path $sourceDir "update_2025-10-23.log") $logPath
+
+            # Make the file unreadable: a lock on Windows, file permissions elsewhere
+            $lock = $null
+            if ($IsWindows) {
+                $lock = [System.IO.File]::Open($logPath, 'Open', 'Read', 'None')
+            } else {
+                chmod 000 $logPath
+            }
+
+            try {
+                $result = Test-UpdateOperationSuccess -MedocLogsPath $tempDir -ErrorAction SilentlyContinue
+            } finally {
+                if ($lock) { $lock.Dispose() } else { chmod 600 $logPath }
+            }
+
+            $result.Status | Should -Be "Error"
+            $result.ErrorId | Should -Be ([MedocEventId]::EncodingError)
+        }
+
         It "Should surface encoding errors for update log during discovery" {
             $logsDir = Join-Path $script:testDataDir "success-both-markers"
             $updateLogPath = Join-Path $logsDir "update_2025-10-23.log"

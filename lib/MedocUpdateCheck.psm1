@@ -488,7 +488,7 @@ function Find-UpdateLogFile {
     $classicPath = Join-Path $MedocLogsPath "update_$UpdateLogDate.log"
     if (Test-Path $classicPath) {
         try {
-            $content = Get-Content $classicPath -Encoding $Encoding -Raw
+            $content = Get-Content $classicPath -Encoding $Encoding -Raw -ErrorAction Stop
             # Check if this file contains the actual Upgrade operation (not just Розпакування)
             if ($content -match $upgradeOperationPattern) {
                 return @{ Status = "Found"; Path = $classicPath; Format = "classic" }
@@ -509,7 +509,7 @@ function Find-UpdateLogFile {
     # Step 3: Find the file containing the Upgrade phase operation
     foreach ($file in $newFormatFiles) {
         try {
-            $content = Get-Content $file.FullName -Encoding $Encoding -Raw
+            $content = Get-Content $file.FullName -Encoding $Encoding -Raw -ErrorAction Stop
             if ($content -match $upgradeOperationPattern) {
                 return @{ Status = "Found"; Path = $file.FullName; Format = "new" }
             }
@@ -755,7 +755,7 @@ function Test-UpdateOperationSuccess {
 
     # Read update log with encoding error handling
     try {
-        $updateLogLines = @(Get-Content $updateLogPath -Encoding $Encoding)
+        $updateLogLines = @(Get-Content $updateLogPath -Encoding $Encoding -ErrorAction Stop)
     } catch {
         $errorMsg = "Error reading update log $updateLogPath with encoding $EncodingCodePage : $_`n"
         $errorMsg += "$encodingTroubleshoot "
