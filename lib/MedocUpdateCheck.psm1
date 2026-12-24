@@ -9,7 +9,7 @@
 
 .NOTES
     Author: Bohdan Potishuk
-    For use with: Config.ps1 and Run.ps1
+    For use with: configs/Config-<COMPUTERNAME>.ps1 and Run.ps1
     Version: Check git tags with 'git describe --tags' or see Release History in README.md
 #>
 
@@ -29,10 +29,10 @@ enum MedocEventId {
 
     # 1200-1299: Environment/filesystem errors
     PlannerLogMissing = 1200                # ❌ No Planner log found (Planner.log or Planner=PID_YYYY-MM-DD.log)
-    UpdateLogMissing = 1201                 # ❌ update log not found (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log)
-    LogsDirectoryMissing = 1202             # ❌ M.E.Doc logs directory not found
+    UpdateLogMissing = 1201                 # ❌ No update log with the update operation (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log)
+    LogsDirectoryMissing = 1202             # ❌ M.E.Doc logs directory disappeared during the run (a wrong path gives 1101)
     CheckpointDirCreationFailed = 1203      # ❌ Checkpoint directory creation failed
-    EncodingError = 1204                    # ❌ Encoding error reading logs
+    EncodingError = 1204                    # ❌ Log file could not be read
 
     # 1300-1399: Update/marker validation failures
     UpdateValidationFailed = 1302           # ❌ Update failed (Missing version or completion marker)
@@ -210,18 +210,18 @@ function Find-LastUpdateOperation {
 
     .OUTPUTS
         Hashtable with the following keys:
-        - Found: $true if operation markers found, $false otherwise
+        - Found: $true if the start marker was found (also for an incomplete operation), $false otherwise
         - StartPosition: Index where operation begins (or $null if not found)
-        - EndPosition: Index where operation ends (or $null if not found)
+        - EndPosition: Index where operation ends (end of content if the operation is incomplete, $null if not found)
         - Content: The operation block content (or empty string if not found)
 
     .NOTES
         Search strategy:
-        1. Search backward from end for: 'Завершення роботи, операція "Оновлення"'
-        2. Record end position
-        3. Search backward from end position for: 'Початок роботи, операція "Оновлення"'
-        4. Record start position
-        5. Extract content between markers
+        1. Search backward from end for: 'Початок роботи, операція "Оновлення"'
+        2. Search forward from it for: 'Завершення роботи, операція "Оновлення"'
+        3. Extract content between markers
+        4. If there is no completion marker, return everything after the start marker,
+           so an older success is not reported
     #>
     param(
         [Parameter(Mandatory = $true)]
@@ -286,7 +286,7 @@ function Test-UpdateMarker {
         Content of the update operation block (from Find-LastUpdateOperation)
 
     .PARAMETER TargetVersion
-        Expected version number to match (e.g., "187" or "11.02.187")
+        Last part of the expected version (e.g., "187")
 
     .OUTPUTS
         Hashtable with the following keys:
@@ -543,19 +543,22 @@ function Test-UpdateOperationSuccess {
         (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log)
 
     .PARAMETER SinceTime
-        Optional: Only search for updates after this timestamp (for checkpoint filtering)
+        Optional: Only search for updates at or after this timestamp (for checkpoint filtering)
 
     .PARAMETER EncodingCodePage
         Log file encoding code page (default: $defaultCodePage)
 
     .OUTPUTS
-        Always returns a hashtable with the following keys:
+        Always returns a hashtable with these keys:
         - Status: "Success", "Failed", "NoUpdate", or "Error"
         - ErrorId: Event ID from [MedocEventId] enum
+        NoUpdate and Error add only:
+        - Message: What happened
+        Success and Failed add:
         - Success: $true if validation passed
         - FromVersion: Starting version (e.g., "11.02.183")
         - ToVersion: Target version (e.g., "11.02.184")
-        - TargetVersion: Alternative name for ToVersion
+        - TargetVersion: Last part of ToVersion (e.g., "184"), used to match the version marker
         - UpdateTime: Timestamp when update was detected in the Planner logs
         - UpdateStartTime: When update process started (from update log)
         - UpdateEndTime: When update process completed (from update log)
@@ -679,7 +682,7 @@ function Test-UpdateOperationSuccess {
                     if ($logEvent -match 'ezvit\.(\d+\.\d+\.\d+)-(\d+\.\d+\.(\d+))\.upd') {
                         $fromVersion = $matches[1]         # 11.02.185
                         $toVersion = $matches[2]           # 11.02.186
-                        $targetVersionNum = $matches[3]    # 186 (last part only, used for flag validation)
+                        $targetVersionNum = $matches[3]    # 186 (last part only, used for marker validation)
                     }
                 }
                 break
@@ -746,7 +749,7 @@ function Test-UpdateOperationSuccess {
 
     $updateLogPath = $logFileResult.Path
 
-    # Phase 3: Parse update log and check for 3 success flags
+    # Phase 3: Parse update log and check for both markers
     # Update logs use a 2-digit year (DD.MM.YY)
     # Example: 23.10.25 10:30:15.100 00000001 INFO    Message
 
@@ -775,7 +778,7 @@ function Test-UpdateOperationSuccess {
     # - Time: HH:MM:SS with optional milliseconds (.MMM) - ignored in parsing
     # - Log ID: XXXXXXXX (8 hex digits, e.g., 00000001)
     # - Level: INFO/WARNING/ERROR (ignored in parsing)
-    # - Message: Event description with success flags
+    # - Message: Event description
     $updateStartTime = $null
     $updateEndTime = $null
 
@@ -785,7 +788,7 @@ function Test-UpdateOperationSuccess {
         for ($i = 0; $i -lt $updateLogLines.Count; $i++) {
             $line = $updateLogLines[$i]
             # Match timestamp: DD.MM.YY HH:MM:SS (2-digit year, not 4-digit)
-            # Milliseconds (.MMM) are captured in the regex but not used in parsing
+            # Milliseconds (.MMM) are not captured
             # Log ID and LEVEL are ignored - only timestamp matters for duration calculation
             if ($line -match '^(\d{2}\.\d{2}\.\d{2})\s+(\d{1,2}:\d{2}:\d{2})') {
                 try {
@@ -954,9 +957,9 @@ function Invoke-MedocUpdateCheck {
     .OUTPUTS
         [pscustomobject] with properties:
         - Outcome: 'Success' | 'NoUpdate' | 'UpdateFailed' | 'Error'
-          * Success: Update confirmed with all validation flags
+          * Success: Update confirmed with both markers
           * NoUpdate: No update detected in logs since last run
-          * UpdateFailed: Update detected but validation failed (missing flags or version mismatch)
+          * UpdateFailed: Update detected but validation failed (missing markers, version mismatch, or no update log)
           * Error: Configuration, I/O, or notification transport error
         - EventId: [int] from MedocEventId enum (for Event Log tracing)
         - NotificationSent: [bool] - whether notification reached Telegram
@@ -1050,7 +1053,7 @@ function Invoke-MedocUpdateCheck {
     # Checkpoint file handling - support both explicit path and automatic system-wide location
     if (-not $Config.ContainsKey("LastRunFile")) {
         # Use system-wide ProgramData directory (best practice for system services)
-        # On non-Windows systems, fallback to /var/lib or HOME/.local/share
+        # On non-Windows systems, fallback to XDG_DATA_HOME or HOME/.local/share
         if ($env:ProgramData) {
             $baseDir = $env:ProgramData
         } elseif ($IsLinux -or $IsMacOS) {
@@ -1237,13 +1240,13 @@ function Get-ExitCodeForOutcome {
         - Exit code 2 (validation failure) - update detected but failed verification, critical
 
     .PARAMETER Outcome
-        One of: 'Success', 'NoUpdate', 'UpdateFailed', 'Error' (case-sensitive).
+        One of: 'Success', 'NoUpdate', 'UpdateFailed', 'Error'.
 
     .OUTPUTS
         [int] Exit code:
         - 0: Success or NoUpdate (routine operation)
         - 1: Error (configuration, I/O, Telegram transport issues)
-        - 2: UpdateFailed (update validation failed - missing flags or version mismatch)
+        - 2: UpdateFailed (update validation failed - missing markers, version mismatch, or no update log)
 
     .EXAMPLE
         $result = Invoke-MedocUpdateCheck -Config $config

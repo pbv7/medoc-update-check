@@ -11,7 +11,7 @@
     Validates all PowerShell scripts in the project for syntax errors and code quality.
 
 .DESCRIPTION
-    Uses PSParser to tokenize all .ps1 and .psm1 files and report any syntax errors
+    Uses the PowerShell language parser to check all .ps1 and .psm1 files and report any syntax errors
     without executing the scripts. If PSScriptAnalyzer is installed, also performs
     code quality and best practice validation.
 
@@ -38,7 +38,7 @@
     # Syntax validation only (faster)
 
 .EXAMPLE
-    ./Validate-Scripts.ps1 -ExcludePattern "*.backup", "archive/*"
+    ./Validate-Scripts.ps1 -ExcludePattern '\.backup$', '[\\/]archive[\\/]'
     # Validates excluding backup files and archive directory
 
 .EXAMPLE

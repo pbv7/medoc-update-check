@@ -181,7 +181,7 @@ try {
 # -AllowStartIfOnBatteries: Run even if system is on battery power (important for laptops)
 # -DontStopIfGoingOnBatteries: Don't interrupt if AC power is lost during execution
 # -StartWhenAvailable: Run immediately when system becomes available (if task was missed)
-# -RunOnlyIfNetworkAvailable: Only run when network is connected (M.E.Doc requires network)
+# -RunOnlyIfNetworkAvailable: Only run when network is connected (Telegram requires network)
 $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
