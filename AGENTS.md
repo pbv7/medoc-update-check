@@ -4,7 +4,7 @@ Quick-start reference for AI agents working on the M.E.Doc Update Check project.
 provides essential context and links to specialized guides to help AI coding agents (Claude,
 Gemini, GitHub Copilot, Cursor, Codeium, etc.) work effectively on this codebase.
 
-**File:** [CLAUDE.md](CLAUDE.md) / [GEMINI.md](GEMINI.md) (universal, despite the filename)
+**File:** AGENTS.md, the shared guide for all agents. [CLAUDE.md](CLAUDE.md) and [GEMINI.md](GEMINI.md) only point here.
 
 **For humans:** See [README.md](README.md) for project overview and [CONTRIBUTING.md](CONTRIBUTING.md)
 for contribution guidelines.
@@ -28,7 +28,7 @@ for contribution guidelines.
 - **Requires PowerShell 7.0 or later** (modern, cross-platform, actively maintained by Microsoft)
 - Cyrillic text support required: **Windows-1251 encoding** for M.E.Doc logs (not UTF-8)
 - No external dependencies beyond PowerShell built-ins and standard modules
-- Cross-platform testing: Workflow tests on Windows via GitHub Actions
+- CI runs the tests on Windows through GitHub Actions
 
 ## 2-Marker Update Detection System
 
@@ -50,19 +50,20 @@ multi-phase):
 
 - ✅ **SUCCESS:** Both markers V AND C present
 - ❌ **FAILED:** Either marker V OR C missing (including incomplete/aborted operation blocks)
-- ℹ️ **NO UPDATE:** No update trigger/operation found in logs
+- ℹ️ **NO UPDATE:** No update trigger in `Planner.log` since the last check
 
 ### Search Strategy
 
-When logs contain multiple updates, the system searches **backward from end of log**:
+When logs contain multiple updates, only the last operation is evaluated (`Find-LastUpdateOperation`):
 
-1. Search backward for completion marker: `Завершення роботи, операція "Оновлення"`
-2. If found, search backward for start marker: `Початок роботи, операція "Оновлення"`
-3. Extract operation block between markers
-4. Check for V and C markers within that block
-5. If no completion marker → FAILED (operation block incomplete/aborted)
+1. Find the last start marker: `Початок роботи, операція "Оновлення"`
+2. Look for a completion marker after it: `Завершення роботи, операція "Оновлення"`
+3. If found, check for V and C markers in the block between the two
+4. If not found, the block runs to the end of the log and is incomplete → FAILED
+5. If there is no start marker → FAILED
 
-**Result:** Only the **LAST operation** is evaluated; earlier operations are ignored.
+Search for the start marker first. Searching for the completion marker first skips a trailing incomplete
+operation and reports the previous update as SUCCESS.
 
 ### Marker V: Version Confirmation
 
@@ -85,38 +86,48 @@ When logs contain multiple updates, the system searches **backward from end of l
 | ✓ | ✓ | SUCCESS | Update verified with correct version |
 | ✗ | ✓ | FAILED | Operation completed but version not confirmed |
 | ✗ | ✗ | FAILED | Operation incomplete or missing completion marker |
-| (N/A) | (N/A) | NO UPDATE | No update trigger/operation in logs |
+| (N/A) | (N/A) | NO UPDATE | No update trigger in `Planner.log` |
 
 ### Outcomes & Event IDs
 
 - **SUCCESS** (1000): Both markers present
 - **FAILED** (1302): Missing marker(s)
-- **NO UPDATE** (1001): No update trigger/operation found
+- **FAILED** (1201): Update triggered in `Planner.log`, but no update log contains the upgrade operation
+- **NO UPDATE** (1001): No update trigger in `Planner.log`
 - **ENCODING ERROR** (1204): File read error
 
 ## Project Structure
 
 ```text
-medoc-update/
+medoc-update-check/
 ├── Run.ps1                          # Universal entry point (DO NOT EDIT per-server)
 ├── lib/
-│   └── MedocUpdateCheck.psm1        # Core module with all business logic
+│   ├── MedocUpdateCheck.psm1        # Core module: update detection, Telegram, Event Log
+│   └── ConfigValidation.psm1        # Shared config validators, used by the core module and utils/
 ├── configs/
 │   └── Config.template.ps1          # Template with all configuration options documented
 ├── utils/
+│   ├── Get-TelegramCredentials.ps1  # Reads the encrypted Telegram credentials
 │   ├── Setup-Credentials.ps1        # Credential encryption helper
 │   ├── Setup-ScheduledTask.ps1      # Task Scheduler automation helper
+│   ├── Validate-Config.ps1          # Checks a config file without running the monitor
 │   └── Validate-Scripts.ps1         # PowerShell syntax validator
 ├── tests/
 │   ├── Run-Tests.ps1                # Test runner
 │   ├── MedocUpdateCheck.Tests.ps1   # Pester test cases
+│   ├── Utilities.Tests.ps1          # Pester tests for utility functions and deployment helpers
 │   └── test-data/                   # Test data (Windows-1251 encoded, single & multi-phase logs)
+├── tools/dev/                       # Developer utilities for filtering M.E.Doc logs
+├── docs/analysis/                   # Rationale behind the detection algorithm
 ├── .github/
 │   └── workflows/
 │       └── tests.yml                # GitHub Actions CI/CD
-├── CLAUDE.md                        # This file - for AI agents (alias)
-├── GEMINI.md                        # This file - for AI agents (alias)
+├── AGENTS.md                        # This file
+├── AGENTS-*.md                      # Specialized agent guides (linked below)
+├── CLAUDE.md                        # Points to AGENTS.md
+├── GEMINI.md                        # Points to AGENTS.md
 ├── README.md                        # Human-focused project overview
+├── DEPLOYMENT.md                    # Step-by-step deployment procedures
 ├── CONTRIBUTING.md                  # Human contribution guidelines
 ├── SECURITY.md                      # Security best practices
 ├── TESTING.md                       # Human-focused testing guide
@@ -213,7 +224,7 @@ The `Invoke-MedocUpdateCheck` function returns structured results mapped to exit
 
 ### Do's
 
-- Keep functions in `lib/MedocUpdateCheck.psm1`
+- Keep update-check logic in `lib/MedocUpdateCheck.psm1` and config validators in `lib/ConfigValidation.psm1`
 - Use `Verb-Noun` naming convention
 - Test data files are Windows-1251 encoded
 - Use `$script:` scope in Pester BeforeAll blocks
