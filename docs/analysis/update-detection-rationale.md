@@ -30,7 +30,9 @@ This document captures the reasoning behind the 2-marker validation model for M.
 ## Encoding and Timestamps
 
 - Logs use Windows-1251 (Cyrillic). Wrong encoding yields false negatives → treat as `EncodingError`.
-- Planner timestamps use 4-digit year (`dd.MM.yyyy`); update logs use 2-digit year (`dd.MM.yy`).
+- `Planner.log` timestamps use 4-digit year (`dd.MM.yyyy`); update logs use 2-digit year (`dd.MM.yy`).
+- Since ~03.04.2026, Planner logs use one file per process (`Planner=PID_YYYY-MM-DD.log`) with a 2-digit
+  year. The old `Planner.log` can remain on disk, so both formats are read and the newest trigger wins.
 - Since ~17.02.2026, update logs may use multi-phase naming
   (`update=PID_YYYY-MM-DD.log`); `Find-UpdateLogFile` discovers the correct
   file by trying legacy `update_YYYY-MM-DD.log` first and falling back to

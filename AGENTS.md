@@ -139,7 +139,8 @@ Key points:
 - **NEVER** use removed PS7+ cmdlets: `Get-EventLog`, `Get-WmiObject`, `PSScheduledJob`
 - Use `$env:` variables for paths, never hardcode `C:\ProgramData`
 - All comments in English
-- **CRITICAL:** Planner.log uses 4-digit year regex (`\d{4}`), update log files use 2-digit
+- **CRITICAL:** `Planner.log` uses a 4-digit year (`\d{4}`). `Planner=PID_YYYY-MM-DD.log` (its
+  replacement since ~03.04.2026, one file per process) and update log files use 2-digit
   (`\d{2}`). Update logs may be `update_YYYY-MM-DD.log` (old) or `update=PID_YYYY-MM-DD.log`
   (new multi-phase)
 

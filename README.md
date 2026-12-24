@@ -147,7 +147,7 @@ Minimal config needed:
 ```powershell
 $config = @{
     ServerName = $env:COMPUTERNAME  # Auto-detected
-    MedocLogsPath = "D:\MedocSRV\LOG"  # Directory containing Planner.log and update log files
+    MedocLogsPath = "D:\MedocSRV\LOG"  # Directory containing the Planner and update log files
     BotToken = $telegramCreds.BotToken  # Loaded from encrypted file
     ChatId = $telegramCreds.ChatId      # Loaded from encrypted file
 
@@ -211,7 +211,7 @@ Each server config is created by copying `configs/Config.template.ps1` and custo
 | Setting | Description | Example |
 |---------|-------------|---------|
 | `ServerName` | Display name in Telegram messages | `"YOUR_SERVER_NAME"` |
-| `MedocLogsPath` | Path to M.E.Doc logs directory | `"D:\MedocSRV\LOG"` (contains Planner.log and update log files) |
+| `MedocLogsPath` | Path to M.E.Doc logs directory | `"D:\MedocSRV\LOG"` (contains the Planner and update log files) |
 | `BotToken` | Telegram bot API token from BotFather | `"NUMERIC_ID:ALPHANUMERIC_TOKEN"` (keep private!) |
 | `ChatId` | Telegram chat or channel ID | `"YOUR_CHAT_ID_HERE"` (positive or negative number) |
 
@@ -389,7 +389,7 @@ When ready to manage code from one location:
 
 - Check log file path is correct
 - Check log file encoding matches (1251 vs 65001)
-- Manually review `D:\MedocSRV\LOG\Planner.log`
+- Manually review the newest `Planner=PID_YYYY-MM-DD.log` (or `Planner.log` on older M.E.Doc versions) in `D:\MedocSRV\LOG`
 
 ### Module Load Errors
 
@@ -428,9 +428,18 @@ Get-WinEvent -FilterHashtable @{
 
 ### Expected Log Format
 
-M.E.Doc uses two log files with different timestamp formats:
+M.E.Doc writes two kinds of logs: Planner logs and update execution logs.
 
-#### Planner.log (Update Planning Log)
+#### Planner Log (Update Planning Log)
+
+M.E.Doc uses two naming conventions for Planner logs:
+
+- **Legacy (single file):** `Planner.log`
+- **Multi-file (since ~03.04.2026):** `Planner=PID_YYYY-MM-DD.log` — separate file per process
+
+The old `Planner.log` can stay on disk after the switch. The script reads both formats and uses the newest update trigger.
+
+Legacy format, 4-digit year (DD.MM.YYYY):
 
 ```text
 dd.MM.yyyy H:mm:ss Event Text
@@ -439,7 +448,15 @@ dd.MM.yyyy H:mm:ss Event Text
 25.09.2025 5:07:12 Операція виконана успішно
 ```
 
-**Timestamp format:** 4-digit year (DD.MM.YYYY)
+Multi-file format, 2-digit year (DD.MM.YY) with milliseconds, thread ID, level and source:
+
+```text
+dd.MM.yy HH:mm:ss.mmm XXXXXXXX LEVEL Planner Event Text
+20.11.25 05:10:00.200 00000010 WARNING Planner Перевірка оновлення
+20.11.25 05:10:04.300 00000010 WARNING Planner Завантаження оновлення ezvit.11.02.186-11.02.187.upd
+```
+
+A file stays open past midnight, so it can also hold lines from the day after the date in its name.
 
 #### Update Execution Log
 
@@ -460,9 +477,8 @@ dd.MM.yy H:mm:ss.mmm XXXXXXXX LEVEL Message
 **Timestamp format:** 2-digit year (DD.MM.YY) with milliseconds
 **Log fields:** 2-digit year, milliseconds, 8-digit ID, log level, message
 
-**Note:** The different timestamp formats are intentional - Planner.log uses 4-digit years
-while update execution logs use 2-digit years. Both represent the same calendar dates when
-parsed (e.g., 25.09.2025 and 25.09.25 both mean 25 September 2025).
+**Note:** Only the legacy `Planner.log` uses 4-digit years. `Planner=PID` files and update execution
+logs use 2-digit years (25.09.2025 and 25.09.25 both mean 25 September 2025).
 
 ### Encoding
 

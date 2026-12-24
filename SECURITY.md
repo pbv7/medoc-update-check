@@ -685,7 +685,7 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 
 | ID | Level | Scenario | Meaning | Action |
 |---|---|---|---|---|
-| **1200** | Error | ❌ Planner.log Missing | Planner.log not found in M.E.Doc logs directory | Verify MedocLogsPath in config |
+| **1200** | Error | ❌ Planner Log Missing | No `Planner.log` or `Planner=PID_YYYY-MM-DD.log` in M.E.Doc logs directory | Verify MedocLogsPath in config |
 | **1201** | Error | ❌ Update Log Missing | Update log not found (neither update_YYYY-MM-DD.log nor update=PID_YYYY-MM-DD.log) after update trigger | Check M.E.Doc logs directory |
 | **1202** | Error | ❌ Logs Dir Missing | M.E.Doc logs directory not found | Verify MedocLogsPath in config |
 | **1203** | Error | ❌ Checkpoint Dir Failed | Cannot create checkpoint directory in ProgramData | Check ProgramData permissions |
@@ -732,7 +732,7 @@ Configuration errors (1100-1199):
 
 Filesystem errors (1200-1299):
 
-- **1200** - Planner.log missing: Verify MedocLogsPath in config
+- **1200** - Planner log missing (neither format found): Verify MedocLogsPath in config
 - **1201** - Update log missing (neither update_YYYY-MM-DD.log nor update=PID_YYYY-MM-DD.log found): Check M.E.Doc logs directory
 - **1202** - Logs directory missing: Verify MedocLogsPath in config
 - **1203** - Checkpoint dir creation failed: Check ProgramData permissions
