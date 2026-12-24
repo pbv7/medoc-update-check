@@ -1351,6 +1351,43 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
         }
     }
 
+    Context "Event Log entries" {
+        BeforeEach {
+            $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("MedocUpdateCheck_Test_{0}" -f ([System.Guid]::NewGuid().ToString('N')))
+            New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+            $script:tempDirectories += $tempDir
+            $script:eventLogConfig = @{
+                ServerName     = "TEST-SERVER"
+                MedocLogsPath  = $tempDir
+                BotToken       = "123456789:ABCDEFGHijklmnopqrstuvwxyz123456789"
+                ChatId         = "12345"
+                LastRunFile    = Join-Path $tempDir "checkpoint.txt"
+                EventLogSource = "Custom Source"
+            }
+            Mock -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -MockWith { }
+        }
+
+        It "Should log a missing Planner log only once" {
+            $result = Invoke-MedocUpdateCheck -Config $script:eventLogConfig -ErrorAction SilentlyContinue
+
+            $result.EventId | Should -Be ([MedocEventId]::PlannerLogMissing)
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -Times 1 -Exactly
+        }
+
+        It "Should use the custom source when <Name>" -TestCases @(
+            @{ Name = "a key is missing"; Key = "ChatId"; Value = $null }
+            @{ Name = "a value is invalid"; Key = "ChatId"; Value = "not-a-number" }
+            @{ Name = "the code page falls back to the default"; Key = "EncodingCodePage"; Value = 9999 }
+        ) {
+            if ($null -eq $Value) { $script:eventLogConfig.Remove($Key) } else { $script:eventLogConfig[$Key] = $Value }
+
+            Invoke-MedocUpdateCheck -Config $script:eventLogConfig -ErrorAction SilentlyContinue -WarningAction SilentlyContinue | Out-Null
+
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -ParameterFilter { $EventLogSource -eq "Custom Source" }
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -Times 0 -Exactly -ParameterFilter { $EventLogSource -ne "Custom Source" }
+        }
+    }
+
     Context "Recovery after a Telegram outage" {
         It "Should report the update on the next run if sending failed" {
             $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("MedocUpdateCheck_Test_{0}" -f ([System.Guid]::NewGuid().ToString('N')))
