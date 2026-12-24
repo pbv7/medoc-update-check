@@ -136,7 +136,7 @@ if ($Coverage) {
     }
 
     if ($Verbose) {
-        $pesterParams["Verbose"] = $true
+        $pesterParams["Output"] = "Detailed"
     }
 
     if ($Filter) {

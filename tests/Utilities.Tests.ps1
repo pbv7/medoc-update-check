@@ -418,7 +418,7 @@ Describe "Setup-ScheduledTask.ps1 - Task Scheduler Integration" {
                     throw "Failed to create scheduled task: Access Denied"
                 }
                 catch {
-                    Write-Error $_
+                    Write-Error $_ -ErrorAction Stop
                 }
             } | Should -Throw
         }
