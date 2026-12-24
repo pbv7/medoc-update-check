@@ -93,6 +93,7 @@ failure-missing-version-marker/        - C present, V missing → FAILED
 failure-missing-completion-marker/     - V present, C missing (incomplete) → FAILED
 failure-no-update-detected/            - No operation found → NO UPDATE
 failure-no-update-log/                 - Planner shows update, no update log found (neither update_*.log nor update=*_*.log) → FAILED (UpdateLogMissing)
+success-planner-multi-file/            - Old Planner.log plus newer Planner=PID files → SUCCESS
 ```
 
 ### If Modifying Test Data
@@ -105,7 +106,7 @@ failure-no-update-log/                 - Planner shows update, no update log fou
    [System.IO.File]::WriteAllBytes($Path, $encoding.GetBytes($text))
    ```
 
-2. Include both Planner.log and update log(s) (`update_*.log` or `update=*_*.log`) for functional tests
+2. Include both a Planner log (`Planner.log` or `Planner=*_*.log`) and update log(s) (`update_*.log` or `update=*_*.log`) for functional tests
 3. Ensure Cyrillic characters are properly encoded
 4. Re-run tests to verify: `./tests/Run-Tests.ps1`
 
@@ -261,7 +262,7 @@ All `MedocEventId` enum members can be referenced:
 [MedocEventId]::NoUpdate                    # 1001 - No update detected
 [MedocEventId]::ConfigMissingKey            # 1100 - Missing config key
 [MedocEventId]::ConfigInvalidValue          # 1101 - Invalid config value
-[MedocEventId]::PlannerLogMissing           # 1200 - Planner.log not found
+[MedocEventId]::PlannerLogMissing           # 1200 - Planner log not found (neither Planner.log nor Planner=*_*.log)
 [MedocEventId]::UpdateLogMissing            # 1201 - update log not found (neither update_*.log nor update=*_*.log)
 [MedocEventId]::LogsDirectoryMissing        # 1202 - Logs directory not found
 [MedocEventId]::CheckpointDirCreationFailed # 1203 - Checkpoint dir creation failed

@@ -289,9 +289,27 @@ Must distinguish `операція "Оновлення"` from
 
 ---
 
+#### 9. `success-planner-multi-file/`
+
+**Status:** ✅ Update completed successfully (new Planner format, old `Planner.log` still on disk)
+
+**Files:**
+
+- `Planner.log` - Older trigger (185 → 186), left behind after the format change
+- `Planner=10001_2025-11-20.log` - Newest trigger (186 → 187)
+- `Planner=20003_2025-11-20.log` - One line, no trigger
+- `update=20001_2025-11-20.log`, `update=20002_2025-11-20.log` - Extraction and self-update phases
+- `update=20003_2025-11-20.log` - Upgrade phase with both V and C markers
+
+**Outcome:** SUCCESS (ErrorId=1000) for version 187
+
+**Use case:** Validate that the newest trigger across all Planner logs is used, not the one in the old `Planner.log`
+
+---
+
 ### Test Coverage Summary
 
-**8 scenarios tested:**
+**9 scenarios tested:**
 
 1. ✅ **Success** - Both markers present, classic format (V✓ C✓)
 2. ❌ **Failed - Missing Version** - Completion without version confirmation (V✗ C✓)
@@ -301,6 +319,7 @@ Must distinguish `операція "Оновлення"` from
 6. ✅ **Success - New Format** - Both markers present, new `update=PID` format only
 7. ✅ **Success - Transitional** - Classic file has extraction only, new format has upgrade
 8. ✅ **Success - Multiple Files** - Correct phase selected among multiple new-format files
+9. ✅ **Success - Multi-File Planner** - Newest trigger taken from `Planner=PID` files, not the old `Planner.log`
 
 **Comprehensive outcomes validated:**
 
@@ -340,6 +359,12 @@ Test data demonstrates correct timestamp parsing for both log types:
 - **Example:** `25.10.2025 4:01:28`
 - **Regex:** `\d{2}\.\d{2}\.\d{4}` (4-digit year)
 - **Content:** `Завантаження оновлення ezvit.11.02.185-11.02.186.upd`
+
+#### Planner=PID_YYYY-MM-DD.log Format (since ~03.04.2026)
+
+- **Format:** `DD.MM.YY HH:MM:SS.MMM {thread} {level} Planner {message}`
+- **Example:** `20.11.25 05:10:04.300 00000010 WARNING Planner Завантаження оновлення ezvit.11.02.186-11.02.187.upd`
+- **Regex:** `\d{2}\.\d{2}\.\d{2}` (2-digit year)
 
 #### Update Log Format (both classic and new)
 

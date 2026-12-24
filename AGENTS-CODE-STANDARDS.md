@@ -430,26 +430,29 @@ $configFileName = "Config-$env:COMPUTERNAME.ps1"
 
 ## Timestamp Parsing: Different Regex for Different Log Files
 
-**CRITICAL:** M.E.Doc uses two log files with **different timestamp formats**. Using the
-wrong regex pattern will cause timestamp parsing to fail.
+M.E.Doc logs use **different timestamp formats**. A pattern that misses a format does not raise an
+error: the update is silently reported as NO UPDATE.
 
 ### Why Different Formats?
 
-- **Planner.log**: Planning/scheduler log (4-digit year: DD.MM.YYYY)
+- **Planner.log** (legacy): Planning/scheduler log (4-digit year: DD.MM.YYYY)
+- **Planner=PID_YYYY-MM-DD.log** (multi-file, since ~03.04.2026): Same content, one file per process
+  (2-digit year: DD.MM.YY, then milliseconds, thread ID, level and source)
 - **update_*.log** (legacy) / **update=PID_*.log** (multi-phase, since 17.02.2026):
   Execution/process log (2-digit year: DD.MM.YY).
   Use `Find-UpdateLogFile` for discovery with fallback.
 
-Different purposes = Different formats. This is not a bug; it's architectural.
+The old `Planner.log` can stay on disk after the switch, so read both Planner formats and use the newest
+trigger. Do not skip `Planner=PID` files by the date in their name: a file also holds lines written after midnight.
 
 ### Correct Regex Patterns
 
-**Planner.log:**
+**Planner.log / Planner=PID_*.log:**
 
 ```powershell
-# MUST match 4-digit year format
-if ($line -match '^(\d{2}\.\d{2}\.\d{4})\s+(\d{1,2}:\d{2}:\d{2})\s+(.+)$') {
-    # Parse with format: 'dd.MM.yyyy H:mm:ss'
+# MUST match both 4-digit (Planner.log) and 2-digit (Planner=PID) years
+if ($line -match '^(\d{2}\.\d{2}\.(?:\d{4}|\d{2}))\s+(\d{1,2}:\d{2}:\d{2})(?:\.\d+)?\s+(.+)$') {
+    # Parse with formats: 'dd.MM.yyyy H:mm:ss', 'dd.MM.yy H:mm:ss'
 }
 ```
 
@@ -469,6 +472,12 @@ if ($line -match '^(\d{2}\.\d{2}\.\d{2})\s+(\d{1,2}:\d{2}:\d{2})') {
 
 - Regex: `\d{4}` ✅ matches 2025
 - Format: `dd.MM.yyyy` ✅ correct
+
+**Planner=PID_*.log:**
+`20.11.25 05:10:04.300 00000010 WARNING Planner Завантаження оновлення ezvit.11.02.186-11.02.187.upd`
+
+- Regex: `\d{2}` ✅ matches 25 (= 2025)
+- Format: `dd.MM.yy` ✅ correct
 
 **update_*.log / update=PID_*.log:**
 `23.10.25 10:30:15.100 00000001 INFO    IsProcessCheckPassed DI: True, AI: True`
@@ -495,10 +504,12 @@ if ($line -match '^\d{2}\.\d{2}\.\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}') { ... }  # �
 ```powershell
 # 1. Use correct regex for each log type
 # Planner.log: \d{4} for 4-digit year
+# Planner=PID_*.log: \d{2} for 2-digit year
 # update_*.log / update=PID_*.log: \d{2} for 2-digit year
 
 # 2. Use correct DateTime format
 # Planner.log: 'dd.MM.yyyy H:mm:ss'
+# Planner=PID_*.log: 'dd.MM.yy H:mm:ss' (milliseconds ignored)
 # update_*.log / update=PID_*.log: 'dd.MM.yy H:mm:ss' (milliseconds ignored)
 
 # 3. Test both formats

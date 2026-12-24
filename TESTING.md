@@ -239,7 +239,7 @@ Event Log entries and function return values.
 - **1000-1001**: Normal operation. Events appear regularly per schedule.
 - **1100-1199**: Config incomplete. Compare Config.ps1 with Config.template.ps1.
 - **1200-1299**: File access issues. Verify MedocLogsPath and ProgramData permissions.
-- **1302**: Update validation failed. Review M.E.Doc server logs (Planner.log and update log — either `update_*.log` or `update=PID_*.log`).
+- **1302**: Update validation failed. Review M.E.Doc server logs (Planner log and update log — either `update_*.log` or `update=PID_*.log`).
 - **1400-1401**: Telegram issues. Verify bot token, chat ID, and network connectivity.
 - **1500+**: Disk space or permission issues. Check ProgramData directory.
 
@@ -1654,7 +1654,7 @@ The module uses a centralized enum for event categorization. Use these IDs when 
 | **Normal** | 1001 | `NoUpdate` | No update detected (informational) |
 | **Configuration** | 1100 | `ConfigMissingKey` | Configuration key missing |
 | **Configuration** | 1101 | `ConfigInvalidValue` | Configuration value invalid |
-| **Environment** | 1200 | `PlannerLogMissing` | Planner.log not found |
+| **Environment** | 1200 | `PlannerLogMissing` | Planner log not found (neither `Planner.log` nor `Planner=PID_YYYY-MM-DD.log`) |
 | **Environment** | 1201 | `UpdateLogMissing` | Update log not found (neither `update_YYYY-MM-DD.log` nor `update=PID_YYYY-MM-DD.log`) |
 | **Environment** | 1202 | `LogsDirectoryMissing` | Logs directory not found |
 | **Environment** | 1203 | `CheckpointDirCreationFailed` | Failed to create checkpoint directory |
