@@ -469,6 +469,23 @@ Describe "Validate-Scripts.ps1 - PowerShell Syntax Validation" {
             "lib\file.ps1" -match $excludePattern | Should -Be $false
         }
 
+        It "Should check scripts when the project is inside a folder named git" {
+            $projectDir = Join-Path $script:testTempDir "git" "project"
+            foreach ($folder in "utils", "lib", "archive", "node_modules") {
+                New-Item -ItemType Directory -Path (Join-Path $projectDir $folder) -Force | Out-Null
+                Set-Content -Path (Join-Path $projectDir $folder "sample.ps1") -Value "Get-Date"
+            }
+            $validator = Join-Path $projectDir "utils" "Validate-Scripts.ps1"
+            Copy-Item (Join-Path $script:utilsDir "Validate-Scripts.ps1") $validator
+
+            # utils (2 files), lib and archive are checked, node_modules is not
+            $output = & $validator -SkipAnalyzer 6>&1 | Out-String
+            $output | Should -Match "Found 4 script\(s\)"
+
+            $output = & $validator -SkipAnalyzer -ExcludePattern '[\\/]archive[\\/]' 6>&1 | Out-String
+            $output | Should -Match "Found 3 script\(s\)"
+        }
+
         It "Should process .ps1 and .psm1 files" {
             # Test file type detection
             $extensions = @(".ps1", ".psm1")
