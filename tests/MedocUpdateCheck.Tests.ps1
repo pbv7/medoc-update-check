@@ -2421,6 +2421,157 @@ Describe "Test-UpdateOperationSuccess - New Log Format Integration" {
     }
 }
 
+Describe "Test-UpdateOperationSuccess - Planner=PID_YYYY-MM-DD.log Format" {
+
+    BeforeAll {
+        $script:encoding1251 = [System.Text.Encoding]::GetEncoding(1251)
+
+        function Initialize-TempLogDirectory {
+            param([hashtable]$Files)
+            $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("MedocLogs_{0}" -f ([System.Guid]::NewGuid().ToString('N')))
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $script:tempDirectories += $dir
+            foreach ($name in $Files.Keys) {
+                [System.IO.File]::WriteAllLines((Join-Path $dir $name), [string[]]$Files[$name], $script:encoding1251)
+            }
+            return $dir
+        }
+
+        $script:upgradeLog187 = @(
+            '20.11.25 05:10:46.100 00000001 INFO    Початок роботи, операція "Оновлення"'
+            '20.11.25 05:15:06.300 00000001 INFO    Версія програми - 187'
+            '20.11.25 05:15:06.400 00000001 INFO    Завершення роботи, операція "Оновлення"'
+        )
+        $script:trigger187 = '20.11.25 05:10:04.300 00000010 WARNING Planner Завантаження оновлення ezvit.11.02.186-11.02.187.upd'
+    }
+
+    Context "Old Planner.log left on disk after the format change" {
+        It "Should use the newer trigger from the Planner=PID file" {
+            $logsDir = Join-Path $script:testDataDir "success-planner-multi-file"
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+
+            $result.Status | Should -Be "Success"
+            $result.ErrorId | Should -Be ([MedocEventId]::Success)
+            $result.FromVersion | Should -Be "11.02.186"
+            $result.ToVersion | Should -Be "11.02.187"
+            $result.TargetVersion | Should -Be "187"
+            $result.UpdateTime | Should -Be ([datetime]'2025-11-20T05:10:04')
+            $result.UpdateLogPath | Should -Match "update=20003_2025-11-20\.log$"
+        }
+
+        It "Should not report NoUpdate when only the old Planner.log predates the checkpoint" {
+            $logsDir = Join-Path $script:testDataDir "success-planner-multi-file"
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -SinceTime ([datetime]'2025-11-19T12:00:00')
+
+            $result.Status | Should -Be "Success"
+            $result.TargetVersion | Should -Be "187"
+        }
+
+        It "Should report NoUpdate when the checkpoint is after the newest trigger" {
+            $logsDir = Join-Path $script:testDataDir "success-planner-multi-file"
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -SinceTime ([datetime]'2025-11-20T12:00:00')
+
+            $result.Status | Should -Be "NoUpdate"
+            $result.ErrorId | Should -Be ([MedocEventId]::NoUpdate)
+        }
+
+        It "Should use Planner.log when it holds the newest trigger" {
+            $logsDir = Initialize-TempLogDirectory -Files @{
+                "Planner.log"                  = '20.11.2025 5:10:04 Завантаження оновлення ezvit.11.02.186-11.02.187.upd'
+                "Planner=10001_2025-11-03.log" = '03.11.25 05:00:02.100 00000010 WARNING Planner Завантаження оновлення ezvit.11.02.185-11.02.186.upd'
+                "update=20003_2025-11-20.log"  = $script:upgradeLog187
+            }
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+
+            $result.Status | Should -Be "Success"
+            $result.TargetVersion | Should -Be "187"
+        }
+    }
+
+    Context "No Planner.log" {
+        It "Should detect a successful update from Planner=PID files alone" {
+            $logsDir = Initialize-TempLogDirectory -Files @{
+                "Planner=10001_2025-11-20.log" = $script:trigger187
+                "update=20003_2025-11-20.log"  = $script:upgradeLog187
+            }
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+
+            $result.Status | Should -Be "Success"
+            $result.TargetVersion | Should -Be "187"
+        }
+
+        It "Should pick the newest trigger regardless of PID order" {
+            $logsDir = Initialize-TempLogDirectory -Files @{
+                "Planner=90000_2025-11-03.log" = '03.11.25 05:00:02.100 00000010 WARNING Planner Завантаження оновлення ezvit.11.02.185-11.02.186.upd'
+                "Planner=100_2025-11-20.log"   = $script:trigger187
+                "update=20003_2025-11-20.log"  = $script:upgradeLog187
+            }
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+
+            $result.TargetVersion | Should -Be "187"
+            $result.UpdateTime | Should -Be ([datetime]'2025-11-20T05:10:04')
+        }
+
+        It "Should find a trigger written after midnight in the previous day's file" {
+            $logsDir = Initialize-TempLogDirectory -Files @{
+                "Planner=10001_2025-11-19.log" = @(
+                    '19.11.25 04:30:00.100 00000001 WARNING Planner Запуск планувальника завдань [-1]'
+                    $script:trigger187
+                )
+                "update=20003_2025-11-20.log"  = $script:upgradeLog187
+            }
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -SinceTime ([datetime]'2025-11-20T00:00:00')
+
+            $result.Status | Should -Be "Success"
+            $result.TargetVersion | Should -Be "187"
+        }
+
+        It "Should report NoUpdate when no Planner=PID file has a trigger" {
+            $logsDir = Initialize-TempLogDirectory -Files @{
+                "Planner=10001_2025-11-20.log" = '20.11.25 05:10:00.200 00000010 WARNING Planner Нові оновлення відсутні'
+            }
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -ErrorAction SilentlyContinue
+
+            $result.Status | Should -Be "NoUpdate"
+        }
+
+        It "Should report UpdateLogMissing when the update never started" {
+            $logsDir = Initialize-TempLogDirectory -Files @{
+                "Planner=10001_2025-11-20.log" = @(
+                    $script:trigger187
+                    '20.11.25 05:16:04.500 00000010 WARNING Planner Операція завершилась з помилкою'
+                )
+            }
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -ErrorAction SilentlyContinue
+
+            $result.Status | Should -Be "Failed"
+            $result.ErrorId | Should -Be ([MedocEventId]::UpdateLogMissing)
+            $result.TargetVersion | Should -Be "187"
+        }
+
+        It "Should return an error when a Planner=PID file cannot be read" {
+            $logsDir = Initialize-TempLogDirectory -Files @{
+                "Planner=10001_2025-11-20.log" = $script:trigger187
+                "update=20003_2025-11-20.log"  = $script:upgradeLog187
+            }
+            Mock -ModuleName MedocUpdateCheck -CommandName Get-Content -ParameterFilter { "$Path" -like "*Planner=10001*" } -MockWith { throw "Read failed" }
+
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -ErrorAction SilentlyContinue
+
+            $result.Status | Should -Be "Error"
+            $result.ErrorId | Should -Be ([MedocEventId]::EncodingError)
+        }
+
+        It "Should return PlannerLogMissing when neither format exists" {
+            $logsDir = Initialize-TempLogDirectory -Files @{ "update=20003_2025-11-20.log" = $script:upgradeLog187 }
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -ErrorAction SilentlyContinue
+
+            $result.Status | Should -Be "Error"
+            $result.ErrorId | Should -Be ([MedocEventId]::PlannerLogMissing)
+        }
+    }
+}
+
 Describe "Module Exports - Find-UpdateLogFile" {
     It "Should export Find-UpdateLogFile" {
         (Get-Module MedocUpdateCheck).ExportedFunctions.Keys | Should -Contain "Find-UpdateLogFile"

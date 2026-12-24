@@ -28,7 +28,7 @@ enum MedocEventId {
     ConfigInvalidValue = 1101               # ❌ Invalid config value
 
     # 1200-1299: Environment/filesystem errors
-    PlannerLogMissing = 1200                # ❌ Planner.log not found
+    PlannerLogMissing = 1200                # ❌ No Planner log found (Planner.log or Planner=PID_YYYY-MM-DD.log)
     UpdateLogMissing = 1201                 # ❌ update log not found (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log)
     LogsDirectoryMissing = 1202             # ❌ M.E.Doc logs directory not found
     CheckpointDirCreationFailed = 1203      # ❌ Checkpoint directory creation failed
@@ -535,11 +535,11 @@ function Find-UpdateLogFile {
 function Test-UpdateOperationSuccess {
     <#
     .SYNOPSIS
-        Detects M.E.Doc update in Planner.log and validates success via update log file
+        Detects M.E.Doc update in the Planner logs and validates success via update log file
         (supports both update_YYYY-MM-DD.log and update=PID_YYYY-MM-DD.log formats)
 
     .PARAMETER MedocLogsPath
-        Directory containing Planner.log and update log files
+        Directory containing the Planner logs (Planner.log or Planner=PID_YYYY-MM-DD.log) and update log files
         (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log)
 
     .PARAMETER SinceTime
@@ -556,7 +556,7 @@ function Test-UpdateOperationSuccess {
         - FromVersion: Starting version (e.g., "11.02.183")
         - ToVersion: Target version (e.g., "11.02.184")
         - TargetVersion: Alternative name for ToVersion
-        - UpdateTime: Timestamp when update was detected in Planner.log
+        - UpdateTime: Timestamp when update was detected in the Planner logs
         - UpdateStartTime: When update process started (from update log)
         - UpdateEndTime: When update process completed (from update log)
         - UpdateDuration: Duration in seconds
@@ -568,7 +568,7 @@ function Test-UpdateOperationSuccess {
 
     .NOTES
         Strategy: Dual-log validation
-        1. Detect update trigger in Planner.log: "Завантаження оновлення ezvit.X.X.X-X.X.X.upd"
+        1. Detect the latest update trigger in the Planner logs: "Завантаження оновлення ezvit.X.X.X-X.X.X.upd"
         2. Extract target version from update filename
         3. Find and parse update log (FAILURE if missing, ERROR if unreadable)
         4. Verify both required markers:
@@ -588,11 +588,21 @@ function Test-UpdateOperationSuccess {
     )
 
     $Encoding = [System.Text.Encoding]::GetEncoding($EncodingCodePage)
-    $PlannerLogPath = Join-Path $MedocLogsPath 'Planner.log'
 
-    # Verify Planner.log exists
-    if (-not (Test-Path $PlannerLogPath)) {
-        $errorMsg = "Planner.log not found at $PlannerLogPath"
+    # Collect Planner logs. M.E.Doc wrote a single Planner.log until about 03.04.2026. Since then each
+    # process writes its own Planner=PID_YYYY-MM-DD.log. The old file can stay on disk after the switch,
+    # so read both formats and let the newest trigger win.
+    $classicPlannerLogPath = Join-Path $MedocLogsPath 'Planner.log'
+    $plannerLogPaths = @(
+        if (Test-Path $classicPlannerLogPath) { $classicPlannerLogPath }
+
+        Get-ChildItem -Path $MedocLogsPath -Filter 'Planner=*.log' -File -ErrorAction SilentlyContinue |
+            Where-Object Name -Match '^Planner=\d+_\d{4}-\d{2}-\d{2}\.log$' |
+            ForEach-Object FullName
+    )
+
+    if ($plannerLogPaths.Count -eq 0) {
+        $errorMsg = "Planner log not found in $MedocLogsPath (expected Planner.log or Planner=PID_YYYY-MM-DD.log)"
         Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::PlannerLogMissing)
         Write-Error $errorMsg
         return @{
@@ -605,50 +615,52 @@ function Test-UpdateOperationSuccess {
     # Build encoding troubleshooting message (reused in multiple error handlers)
     $encodingTroubleshoot = "Troubleshooting: Verify EncodingCodePage matches M.E.Doc log file encoding. Common supported values: $($validCodePages -join ', ')."
 
-    # Read Planner.log with encoding error handling
-    try {
-        $lines = Get-Content $PlannerLogPath -Encoding $Encoding
-    } catch {
-        $errorMsg = "Error reading Planner.log with encoding $EncodingCodePage : $_`n"
-        $errorMsg += "$encodingTroubleshoot "
-        $errorMsg += "Ensure Planner.log file is accessible and not locked by another process."
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::EncodingError)
-        Write-Error $errorMsg
-        return @{
-            Status  = "Error"
-            ErrorId = [MedocEventId]::EncodingError
-            Message = $errorMsg
-        }
-    }
-
-    # Phase 1: Search from end to find LATEST update operation
-    # IMPORTANT: Planner.log uses 4-digit year format (DD.MM.YYYY)
-    # This is different from update_*.log which uses 2-digit year (DD.MM.YY)
-    # Searching backwards ensures we find the most recent update entry
+    # Phase 1: Find the LATEST update trigger across all Planner logs
+    # Planner.log uses a 4-digit year, Planner=PID files use a 2-digit year
+    $plannerTimestampFormats = [string[]]@('dd.MM.yyyy H:mm:ss', 'dd.MM.yy H:mm:ss')
     $updateTime = $null
     $targetVersionNum = $null
     $fromVersion = $null
     $toVersion = $null
 
-    for ($i = $lines.Count - 1; $i -ge 0; $i--) {
-        $line = $lines[$i]
+    # Do not skip files by the date in their name: a file stays open past midnight and also holds
+    # lines from the next day
+    foreach ($plannerLogPath in $plannerLogPaths) {
+        try {
+            # @() is required: Get-Content returns a plain string for a one-line file, and indexing
+            # it would yield characters instead of lines
+            $lines = @(Get-Content $plannerLogPath -Encoding $Encoding -ErrorAction Stop)
+        } catch {
+            $errorMsg = "Error reading $plannerLogPath with encoding $EncodingCodePage : $_`n"
+            $errorMsg += "$encodingTroubleshoot "
+            $errorMsg += "Ensure the Planner log file is accessible and not locked by another process."
+            Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::EncodingError)
+            Write-Error $errorMsg
+            return @{
+                Status  = "Error"
+                ErrorId = [MedocEventId]::EncodingError
+                Message = $errorMsg
+            }
+        }
 
-        # Parse timestamp and event from Planner.log
-        # Format: DD.MM.YYYY HH:MM:SS EventText
-        # Example: 23.10.2025 5:00:00 Завантаження оновлення ezvit.11.02.185-11.02.186.upd
-        # Regex captures: [1]=Date, [2]=Time, [3]=Event
-        # NOTE: Must use 4-digit year (\d{4}) - not 2-digit like update_*.log
-        if ($line -match '^(\d{2}\.\d{2}\.\d{4})\s+(\d{1,2}:\d{2}:\d{2})\s+(.+)$') {
-            try {
-                # Parse date and time separately
-                $dateStr = $matches[1]      # DD.MM.YYYY
-                $timeStr = $matches[2]      # HH:MM:SS
-                $timestampStr = "$dateStr $timeStr"
-                $timestamp = [DateTime]::ParseExact($timestampStr, 'dd.MM.yyyy H:mm:ss', $null)
-            } catch {
+        # Search from the end so the first trigger found is the most recent one in this file
+        for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+            # Planner.log:     23.10.2025 5:00:00 EventText
+            # Planner=PID log: 23.10.25 05:00:00.123 0000000F WARNING Planner EventText
+            # Regex captures: [1]=Date, [2]=Time, [3]=Event (with thread, level and source in the new format)
+            if ($lines[$i] -notmatch '^(\d{2}\.\d{2}\.(?:\d{4}|\d{2}))\s+(\d{1,2}:\d{2}:\d{2})(?:\.\d+)?\s+(.+)$') {
                 continue
             }
             $logEvent = $matches[3]
+            try {
+                $timestamp = [DateTime]::ParseExact(
+                    "$($matches[1]) $($matches[2])",
+                    $plannerTimestampFormats,
+                    [System.Globalization.CultureInfo]::InvariantCulture,
+                    [System.Globalization.DateTimeStyles]::None)
+            } catch {
+                continue
+            }
 
             # Break only when records are strictly older than checkpoint
             # Records with timestamp equal to checkpoint are still processed (may contain new updates)
@@ -656,17 +668,20 @@ function Test-UpdateOperationSuccess {
                 break
             }
 
-            # Found the latest update operation
             if ($logEvent -match 'Завантаження оновлення.*ezvit\.[\d\.]+-[\d\.]+\.upd') {
-                $updateTime = $timestamp
+                if (-not $updateTime -or $timestamp -gt $updateTime) {
+                    $updateTime = $timestamp
+                    $fromVersion = $null
+                    $toVersion = $null
+                    $targetVersionNum = $null
 
-                # Extract version: ezvit.11.02.185-11.02.186.upd → 185 and 186
-                if ($logEvent -match 'ezvit\.(\d+\.\d+\.\d+)-(\d+\.\d+\.(\d+))\.upd') {
-                    $fromVersion = $matches[1]         # 11.02.185
-                    $toVersion = $matches[2]           # 11.02.186
-                    $targetVersionNum = $matches[3]    # 186 (last part only, used for flag validation)
+                    # Extract version: ezvit.11.02.185-11.02.186.upd → 185 and 186
+                    if ($logEvent -match 'ezvit\.(\d+\.\d+\.\d+)-(\d+\.\d+\.(\d+))\.upd') {
+                        $fromVersion = $matches[1]         # 11.02.185
+                        $toVersion = $matches[2]           # 11.02.186
+                        $targetVersionNum = $matches[3]    # 186 (last part only, used for flag validation)
+                    }
                 }
-
                 break
             }
         }
@@ -732,8 +747,7 @@ function Test-UpdateOperationSuccess {
     $updateLogPath = $logFileResult.Path
 
     # Phase 3: Parse update log and check for 3 success flags
-    # IMPORTANT DISTINCTION: update_*.log uses 2-digit year format (DD.MM.YY)
-    # This is different from Planner.log which uses 4-digit year (DD.MM.YYYY)
+    # Update logs use a 2-digit year (DD.MM.YY)
     # Example: 23.10.25 10:30:15.100 00000001 INFO    Message
 
     # Read update log with encoding error handling
@@ -757,7 +771,7 @@ function Test-UpdateOperationSuccess {
 
     # Extract update log timestamps (start and end)
     # Format: DD.MM.YY HH:MM:SS.MMM XXXXXXXX LEVEL message
-    # - Date: 2-digit year (23.10.25) - different from 4-digit in Planner.log
+    # - Date: 2-digit year (23.10.25)
     # - Time: HH:MM:SS with optional milliseconds (.MMM) - ignored in parsing
     # - Log ID: XXXXXXXX (8 hex digits, e.g., 00000001)
     # - Level: INFO/WARNING/ERROR (ignored in parsing)
@@ -927,7 +941,7 @@ function Invoke-MedocUpdateCheck {
     .PARAMETER Config
         Hashtable with configuration (required keys):
         - ServerName: Display name for this server
-        - MedocLogsPath: Path to M.E.Doc logs directory (containing Planner.log and update log files:
+        - MedocLogsPath: Path to M.E.Doc logs directory (containing Planner logs and update log files:
           update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log)
         - BotToken: Telegram bot token
         - ChatId: Telegram chat/channel ID
@@ -1116,7 +1130,7 @@ function Invoke-MedocUpdateCheck {
 
     # Handle errors from Test-UpdateOperationSuccess
     if ($updateResult.Status -eq "Error") {
-        # Planner.log missing or other file system error
+        # Planner log missing or other file system error
         $errorMsg = $updateResult.Message
         Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([int]$updateResult.ErrorId) -EventLogSource $Config.EventLogSource
         Write-Error $errorMsg
