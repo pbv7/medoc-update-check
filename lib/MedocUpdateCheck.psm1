@@ -845,6 +845,11 @@ function Test-UpdateOperationSuccess {
 }
 
 function Invoke-EventLogSourceExists {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSUseSingularNouns',
+        '',
+        Justification = '"Exists" is a verb here, not a plural noun.'
+    )]
     param([string]$EventLogSource)
     [System.Diagnostics.EventLog]::SourceExists($EventLogSource)
 }
@@ -858,6 +863,11 @@ function Invoke-CreateEventLogSource {
 }
 
 function New-EventLogHandle {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSUseShouldProcessForStateChangingFunctions',
+        '',
+        Justification = 'Only creates an object in memory.'
+    )]
     param([string]$EventLogName)
     [System.Diagnostics.EventLog]::new($EventLogName)
 }
@@ -1058,7 +1068,14 @@ function Invoke-MedocUpdateCheck {
 
     try {
         # Helper: Build standardized outcome object
-        function New-OutcomeObject($Outcome, $EventId, [bool]$NotificationSent, $UpdateResult) {
+        function New-OutcomeObject {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+                'PSUseShouldProcessForStateChangingFunctions',
+                '',
+                Justification = 'Only creates an object in memory.'
+            )]
+            param($Outcome, $EventId, [bool]$NotificationSent, $UpdateResult)
+
             [pscustomobject]@{
                 Outcome          = $Outcome
                 EventId          = [int]$EventId

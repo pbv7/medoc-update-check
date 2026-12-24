@@ -470,12 +470,12 @@ Describe "Validate-Scripts.ps1 - PowerShell Syntax Validation" {
         }
 
         It "Should check scripts when the project is inside a folder named git" {
-            $projectDir = Join-Path $script:testTempDir "git" "project"
+            $projectDir = Join-Path $script:testTempDir "git/project"
             foreach ($folder in "utils", "lib", "archive", "node_modules") {
                 New-Item -ItemType Directory -Path (Join-Path $projectDir $folder) -Force | Out-Null
-                Set-Content -Path (Join-Path $projectDir $folder "sample.ps1") -Value "Get-Date"
+                Set-Content -Path (Join-Path $projectDir "$folder/sample.ps1") -Value "Get-Date"
             }
-            $validator = Join-Path $projectDir "utils" "Validate-Scripts.ps1"
+            $validator = Join-Path $projectDir "utils/Validate-Scripts.ps1"
             Copy-Item (Join-Path $script:utilsDir "Validate-Scripts.ps1") $validator
 
             # utils (2 files), lib and archive are checked, node_modules is not
@@ -580,10 +580,10 @@ $config = @{
                 $ast = [System.Management.Automation.Language.Parser]::ParseInput(
                     $validScript, [ref]$null, [ref]$null)
                 if ($null -eq $ast) {
-                    Write-Host "❌ Syntax error"
+                    Write-Verbose "❌ Syntax error"
                 }
                 else {
-                    Write-Host "✓ Valid"
+                    Write-Verbose "✓ Valid"
                 }
             } | Should -Not -Throw
         }
@@ -593,7 +593,7 @@ $config = @{
             $passedCount = 5
             $failedCount = 0
 
-            Write-Host "Validation Summary: Passed: $passedCount, Failed: $failedCount"
+            Write-Verbose "Validation Summary: Passed: $passedCount, Failed: $failedCount"
 
             $passedCount | Should -Be 5
             $failedCount | Should -Be 0
@@ -604,8 +604,8 @@ $config = @{
             $failedScripts = @()  # No failures in this test
 
             if ($failedScripts.Count -gt 0) {
-                Write-Host "Failed Scripts:"
-                $failedScripts | ForEach-Object { Write-Host "  - $_" }
+                Write-Verbose "Failed Scripts:"
+                $failedScripts | ForEach-Object { Write-Verbose "  - $_" }
             }
 
             $failedScripts.Count | Should -Be 0
@@ -669,7 +669,7 @@ Describe "Utility Suite - Integration Check" {
 
     It "Should show help for every script" {
         $scripts = @(Get-Item (Join-Path $script:projectRoot "Run.ps1"), (Join-Path $script:testDir "Run-Tests.ps1")) +
-            @(Get-ChildItem -Path $script:utilsDir, (Join-Path $script:projectRoot "tools" "dev") -Filter "*.ps1") +
+            @(Get-ChildItem -Path $script:utilsDir, (Join-Path $script:projectRoot "tools/dev") -Filter "*.ps1") +
             @(Get-Item (Join-Path $script:configDir "Config.template.ps1"))
 
         # Without valid help, Get-Help returns only the syntax and no description

@@ -16,7 +16,7 @@ using module "..\lib\MedocUpdateCheck.psm1"
 #>
 
 BeforeAll {
-    $modulePath = Join-Path $PSScriptRoot ".." "lib" "MedocUpdateCheck.psm1"
+    $modulePath = Join-Path $PSScriptRoot "../lib/MedocUpdateCheck.psm1"
     Import-Module -Force $modulePath
     $script:testDataDir = Join-Path $PSScriptRoot "test-data"
     $script:tempDirectories = @()
@@ -581,15 +581,12 @@ Describe "Write-EventLogEntry - Event Log Handling" {
                 } | Out-Null
 
                 Mock Invoke-EventLogSourceExists {
-                    param($EventLogSource)
                     $false
                 }
                 Mock Invoke-CreateEventLogSource {
-                    param($EventLogSource, $EventLogName)
                     $script:createdSource = $true
                 }
                 Mock New-EventLogHandle {
-                    param($EventLogName)
                     $eventLog
                 }
 
@@ -604,11 +601,9 @@ Describe "Write-EventLogEntry - Event Log Handling" {
                 # SKIP ON WINDOWS: Known Pester InModuleScope limitation causes ParameterBindingException
                 # See: TESTING.md section "Known Issues: Pester InModuleScope Mocking on Windows"
                 Mock Invoke-EventLogSourceExists {
-                    param($EventLogSource)
                     $false
                 }
                 Mock Invoke-CreateEventLogSource {
-                    param($EventLogSource, $EventLogName)
                     throw "Access denied"
                 }
 
@@ -622,11 +617,9 @@ Describe "Write-EventLogEntry - Event Log Handling" {
                 # SKIP ON WINDOWS: Known Pester InModuleScope limitation causes ParameterBindingException
                 # See: TESTING.md section "Known Issues: Pester InModuleScope Mocking on Windows"
                 Mock Invoke-EventLogSourceExists {
-                    param($EventLogSource)
                     $true
                 }
                 Mock New-EventLogHandle {
-                    param($EventLogName)
                     throw "No event log"
                 }
 
@@ -1469,15 +1462,12 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
             }
 
             Mock -ModuleName MedocUpdateCheck -CommandName Test-UpdateOperationSuccess -MockWith {
-                param($MedocLogsPath, $SinceTime, $EncodingCodePage)
                 & $script:createUpdateResult -Status "Success"
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Format-UpdateTelegramMessage -MockWith {
-                param($UpdateResult, $ServerName, $CheckTime)
                 "telegram"
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Format-UpdateEventLogMessage -MockWith {
-                param($UpdateResult, $ServerName, $CheckTime)
                 "event"
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -MockWith { }
@@ -1489,7 +1479,6 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should send Telegram message when check succeeds" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 $script:restCallCount++ | Out-Null
                 @{ ok = $true }
             }
@@ -1504,7 +1493,6 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should treat Telegram API errors as failures" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 @{ ok = $false; description = "Forbidden" }
             }
 
@@ -1518,7 +1506,6 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should handle Telegram send exceptions" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 $script:restCallCount++ | Out-Null
                 throw "Network failure"
             }
@@ -1534,7 +1521,6 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should retry when Telegram cannot be reached and then succeed" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 $script:restCallCount++ | Out-Null
                 if ($script:restCallCount -lt 3) { throw "Network failure" }
                 @{ ok = $true }
@@ -1572,12 +1558,10 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should report checkpoint write errors after the message is sent" {
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 $script:restCallCount++ | Out-Null
                 @{ ok = $true }
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Set-Content -MockWith {
-                param($Path, $Value)
                 throw "Disk full"
             }
 
@@ -1591,11 +1575,9 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
 
         It "Should map marker failures to UpdateFailed outcome" {
             Mock -ModuleName MedocUpdateCheck -CommandName Test-UpdateOperationSuccess -MockWith {
-                param($MedocLogsPath, $SinceTime, $EncodingCodePage)
                 & $script:createUpdateResult -Status "Failed"
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
-                param($Uri, $Method, $Body)
                 @{ ok = $true }
             }
 
@@ -1623,7 +1605,6 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
                 $ItemType -eq 'Directory' -and $Path -match 'MedocUpdateCheck' -and $Path -match 'checkpoints'
             }
             Mock -ModuleName MedocUpdateCheck -CommandName Test-UpdateOperationSuccess {
-                param($MedocLogsPath, $SinceTime, $EncodingCodePage)
                 throw "Should not be called"
             }
 
@@ -1962,7 +1943,7 @@ Describe "Test-UpdateState - Marker Classification Logic" {
         }
 
         It "Should name both markers when both are missing" {
-            $updateLogPath = Join-Path $script:testDataDir "success-both-markers" "update_2025-10-23.log"
+            $updateLogPath = Join-Path $script:testDataDir "success-both-markers/update_2025-10-23.log"
             $logContent = Get-Content -Path $updateLogPath -Raw -Encoding 'Windows-1251'
             $logContent = $logContent -replace 'Версія програми', 'Removed' -replace 'Завершення роботи, операція "Оновлення"', 'Removed'
 

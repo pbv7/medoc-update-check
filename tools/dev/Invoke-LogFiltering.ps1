@@ -124,6 +124,12 @@ SEE ALSO:
 - patterns/cleanup-patterns.txt - Pattern library with explanations
 
 #>
+
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingWriteHost',
+    '',
+    Justification = 'Developer utility requires colored console output for interactive use.'
+)]
 param(
     [string]$SourceDir = (Join-Path $PSScriptRoot "logs/source"),
     [string]$OutputDir = (Join-Path $PSScriptRoot "logs/cleaned"),
