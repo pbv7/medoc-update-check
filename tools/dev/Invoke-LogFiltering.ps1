@@ -1,5 +1,6 @@
 #!/usr/bin/env pwsh
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
 Apply all patterns from cleanup-patterns.txt to M.E.Doc log files in a single efficient pass.

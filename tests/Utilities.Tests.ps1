@@ -667,6 +667,17 @@ Describe "Utility Suite - Integration Check" {
         }
     }
 
+    It "Should show help for every script" {
+        $scripts = @(Get-Item (Join-Path $script:projectRoot "Run.ps1"), (Join-Path $script:testDir "Run-Tests.ps1")) +
+            @(Get-ChildItem -Path $script:utilsDir, (Join-Path $script:projectRoot "tools" "dev") -Filter "*.ps1") +
+            @(Get-Item (Join-Path $script:configDir "Config.template.ps1"))
+
+        # Without valid help, Get-Help returns only the syntax and no description
+        $withoutHelp = $scripts | Where-Object { -not (Get-Help $_.FullName).Description } | ForEach-Object Name
+
+        $withoutHelp | Should -BeNullOrEmpty
+    }
+
     It "Should have all utilities in correct location" {
         $utilsDir = Join-Path $script:projectRoot "utils"
         Test-Path $utilsDir | Should -Be $true

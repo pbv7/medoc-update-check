@@ -7,7 +7,6 @@
 
     Shows all available configuration options with explanations.
 
-.USAGE
     Single Server (recommended):
         cp configs\Config.template.ps1 "configs\Config-$env:COMPUTERNAME.ps1"
         .\Run.ps1 -ConfigPath ".\configs\Config-$env:COMPUTERNAME.ps1"
@@ -19,12 +18,10 @@
         .\Run.ps1 -ConfigPath ".\configs\Config-BackupServer.ps1"
         Set a unique $serverName in each file: configs with the same name share one checkpoint, and updates are missed.
 
-.SECURITY NOTE
-    Use Setup-Credentials.ps1 to store BotToken and ChatId securely.
-    Credentials are encrypted with CMS (Cryptographic Message Syntax) using LocalMachine certificate
-    and are auto-loaded below. Do not put credentials in this file.
-
 .NOTES
+    - Use Setup-Credentials.ps1 to store BotToken and ChatId securely. Credentials are encrypted with
+      CMS (Cryptographic Message Syntax) using LocalMachine certificate and are auto-loaded below.
+      Do not put credentials in this file.
     - Do not edit this template directly. Create a copy for each server you want to monitor.
     - Each server needs its own config file with unique settings.
     - Configuration is sourced by Run.ps1 and provides server-specific values to the module.

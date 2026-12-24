@@ -1,11 +1,5 @@
 #Requires -Version 7.0
 
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-    'PSAvoidUsingWriteHost',
-    '',
-    Justification = 'Setup utility requires colored console output for status messages and user feedback. Write-Host is appropriate for interactive setup operations.'
-)]
-
 <#
 .SYNOPSIS
     Automated setup of Windows Task Scheduler job for M.E.Doc Update Check
@@ -43,6 +37,11 @@
     Requires Administrator privileges
 #>
 
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingWriteHost',
+    '',
+    Justification = 'Setup utility requires colored console output for status messages and user feedback. Write-Host is appropriate for interactive setup operations.'
+)]
 param(
     [Parameter(Mandatory = $false)]
     [Alias('ScriptPath')]

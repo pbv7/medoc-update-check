@@ -1,11 +1,5 @@
 #Requires -Version 7.0
 
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-    'PSAvoidUsingWriteHost',
-    '',
-    Justification = 'Validation utility requires colored console output for validation results. Write-Host is appropriate for interactive validation reporting.'
-)]
-
 <#
 .SYNOPSIS
     Validates M.E.Doc Update Check configuration file without executing the monitoring script
@@ -41,6 +35,11 @@
     Use this before deploying to verify configuration is correct.
 #>
 
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingWriteHost',
+    '',
+    Justification = 'Validation utility requires colored console output for validation results. Write-Host is appropriate for interactive validation reporting.'
+)]
 param(
     [string]$ConfigPath,
     [switch]$Verbose

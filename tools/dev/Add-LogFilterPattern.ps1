@@ -1,5 +1,6 @@
 #!/usr/bin/env pwsh
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
 Add regex patterns interactively to cleanup-patterns.txt and apply them iteratively.

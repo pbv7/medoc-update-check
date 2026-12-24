@@ -1,10 +1,5 @@
 #!/usr/bin/env pwsh
-
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
-    'PSAvoidUsingWriteHost',
-    '',
-    Justification = 'Validation utility requires colored console output for validation results. Write-Host is appropriate for interactive validation reporting.'
-)]
+#Requires -Version 7.0
 
 <#
 .SYNOPSIS
@@ -47,8 +42,11 @@
     # Shows detailed output including AST types and analyzer details
 #>
 
-#Requires -Version 7.0
-
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+    'PSAvoidUsingWriteHost',
+    '',
+    Justification = 'Validation utility requires colored console output for validation results. Write-Host is appropriate for interactive validation reporting.'
+)]
 param(
     [switch]$Verbose,
     [switch]$SkipAnalyzer,
