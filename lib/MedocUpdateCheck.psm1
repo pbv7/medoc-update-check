@@ -122,7 +122,7 @@ function Format-UpdateTelegramMessage {
             # SUCCESS case: Clean message (no flags shown)
             $durationStr = ""
             if ($UpdateResult.UpdateDuration) {
-                $minutes = [int]($UpdateResult.UpdateDuration / 60)
+                $minutes = [int][math]::Floor($UpdateResult.UpdateDuration / 60)
                 $seconds = $UpdateResult.UpdateDuration % 60
                 $durationStr = "`nDuration: $minutes min $seconds sec"
             }

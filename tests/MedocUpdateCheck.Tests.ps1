@@ -386,6 +386,25 @@ Describe "Test-UpdateState - Orchestrator Function for Classification" {
 Describe "Format-UpdateTelegramMessage - Telegram Notification Formatting" {
 
     Context "Success message formatting" {
+        It "Should show <Seconds> seconds as '<Expected>'" -TestCases @(
+            @{ Seconds = 45; Expected = "Duration: 0 min 45 sec" }
+            @{ Seconds = 60; Expected = "Duration: 1 min 0 sec" }
+            @{ Seconds = 117; Expected = "Duration: 1 min 57 sec" }
+            @{ Seconds = 200; Expected = "Duration: 3 min 20 sec" }
+        ) {
+            $updateResult = @{
+                Status         = "Success"
+                Success        = $true
+                FromVersion    = "11.02.185"
+                ToVersion      = "11.02.186"
+                UpdateDuration = $Seconds
+            }
+
+            $message = Format-UpdateTelegramMessage -UpdateResult $updateResult -ServerName "TEST-SERVER" -CheckTime "23.10.2025 12:33:45"
+
+            $message | Should -Match ([regex]::Escape($Expected))
+        }
+
         It "Should format successful update message with exact template" {
             $logsDir = Join-Path $script:testDataDir "success-both-markers"
             $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
