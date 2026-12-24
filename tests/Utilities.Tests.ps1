@@ -675,6 +675,12 @@ Describe "ConfigValidation.psm1 - Shared Validation Functions" {
             $result.ErrorMessage | Should -Match "format invalid"
         }
 
+        It "Should not show any part of a malformed bot token" {
+            $result = Test-BotToken -BotToken "987654321FAKETOKENforTESTS"
+            $result.Valid | Should -Be $false
+            $result.ErrorMessage | Should -Not -Match "987654321|FAKETOKEN"
+        }
+
         It "Should reject bot token with invalid characters" {
             $result = Test-BotToken -BotToken "123456789:ABC!@#$%"
             $result.Valid | Should -Be $false
