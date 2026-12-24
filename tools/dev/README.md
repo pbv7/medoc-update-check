@@ -20,15 +20,16 @@ single-phase (`update_*.log`) and multi-phase (`update=*.log`) log formats are s
 Develop and test patterns one at a time:
 
 ```powershell
-./Add-LogFilterPattern.ps1 -Pattern "INFO\s+Створення копії файлу:"
+./Add-LogFilterPattern.ps1 -Pattern "INFO\s+Example text"
 ```
 
 This:
 
-- Tests the pattern against all source logs
-- Shows how many lines would be removed
 - Saves the pattern to `patterns/cleanup-patterns.txt`
-- Updates cleaned logs and excluded archive
+- Removes matching lines from `logs/cleaned` and archives them in `logs/excluded`
+- Shows how many lines were removed
+
+To undo: delete the line from `cleanup-patterns.txt` and rerun `Invoke-LogFiltering.ps1`.
 
 ### 2. Batch Apply All Patterns
 
@@ -53,6 +54,7 @@ tools/dev/
 ├── README.md (this file)
 ├── Invoke-LogFiltering.ps1 (batch apply all patterns)
 ├── Add-LogFilterPattern.ps1 (interactive pattern development)
+├── LogFilterHelper.ps1 (shared functions, needed by both scripts)
 ├── patterns/
 │   └── cleanup-patterns.txt (library of regex patterns)
 └── logs/
@@ -136,28 +138,22 @@ Batch apply all patterns from the patterns library.
 **Output:**
 
 ```text
-Found 20 patterns to apply
-
+Found N patterns to apply
 Copying source files to output directory...
-Copied 5 file(s)
+Copied N file(s)
+Applying all patterns in a single pass for maximum efficiency...
 
-[1/20] Applying: INFO\s+Створення копії файлу:
-  Lines kept: 45230, excluded: 2100
-[2/20] Applying: MEDOCSRV\\TEMP\\[0-9a-f]{8}
-  Lines kept: 44890, excluded: 340
-...
-[20/20] Applying: \d+,[^,]+,\d+$
-  Lines kept: 28450, excluded: 16440
+Processing Summary:
+Total lines kept: N
+Total lines excluded: N
 
-✅ Done! All patterns applied.
-  Cleaned logs: logs/cleaned
-  Excluded lines: logs/excluded
+✅ Done! All patterns applied in single pass.
 ```
 
 ### Add-LogFilterPattern.ps1
 
-Add a single pattern interactively and apply it to logs. Displays a preview of excluded lines
-to help review what will be removed. Automatically prevents duplicate patterns from being added
+Add a single pattern interactively and apply it to logs. Displays a preview of the lines
+that were removed. Automatically prevents duplicate patterns from being added
 to the library.
 
 **Usage:**
@@ -195,7 +191,7 @@ are significant in regular expressions:
 
 - `'ERROR'` matches "ERROR" anywhere in a line
 - `' ERROR'` matches " ERROR" (space-prefixed) specifically
-- `'Error'` and `'error'` are treated as different patterns (case-sensitive)
+- `'Error'` and `'error'` are stored as different patterns, but filtering ignores case
 
 If you add the same pattern twice (including whitespace), the script will detect it as a duplicate
 and reject it. To add a semantically different pattern, provide it exactly as intended.
@@ -203,8 +199,8 @@ and reject it. To add a semantically different pattern, provide it exactly as in
 **Example:**
 
 ```powershell
-./Add-LogFilterPattern.ps1 -Pattern "Розпаковано файл:"
-# Remove unpacking messages (shows detailed statistics)
+./Add-LogFilterPattern.ps1 -Pattern "INFO\s+Example text"
+# Remove matching lines (shows detailed statistics)
 
 ./Add-LogFilterPattern.ps1 -Pattern "INFO\s+[A-Za-z0-9]"
 # Remove info lines with alphanumeric
@@ -259,8 +255,8 @@ Pattern saved to: patterns/cleanup-patterns.txt
 
 ## Pattern Library
 
-Located in `patterns/cleanup-patterns.txt`. Each line is a regex pattern applied
-sequentially to remove verbose log entries.
+Located in `patterns/cleanup-patterns.txt`. Each line is a regex pattern. All patterns
+are combined into one expression and applied in a single pass.
 
 ### Example Patterns
 

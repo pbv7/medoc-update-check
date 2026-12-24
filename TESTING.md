@@ -23,7 +23,7 @@ This document describes how to test the M.E.Doc Update Check project, including 
 
 **For Contributors:**
 
-When testing changes: Always run tests on macOS/Linux (matches CI/CD) - `./tests/Run-Tests.ps1`.
+When testing changes: run `./tests/Run-Tests.ps1` locally before pushing. CI runs the same tests on Windows.
 For Windows-specific code changes, test on actual Windows Server before submission.
 
 ---
@@ -74,7 +74,7 @@ $config.ChatId
 ### 3. Test-UpdateOperationSuccess Function
 
 Test the update detection function with 2-marker validation
-(Planner.log + update log). The update log may use the classic
+(Planner log + update log). The update log may use the classic
 single-phase format (`update_YYYY-MM-DD.log`) or the newer multi-phase
 format (`update=PID_YYYY-MM-DD.log`). The `Find-UpdateLogFile` function
 handles discovery with fallback between formats.
@@ -106,7 +106,8 @@ $result.MarkerCompletionMarker   # Should be $true
 $result = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\failure-missing-completion-marker"
 $result.Status          # Should be "Failed"
 $result.ErrorId         # Should be [MedocEventId]::UpdateValidationFailed (1302)
-$result.OperationFound  # Should be $false
+$result.OperationFound           # Should be $true (the operation started but did not finish)
+$result.MarkerCompletionMarker   # Should be $false
 ```
 
 ### 4. Checkpoint Filtering Test
@@ -136,9 +137,9 @@ Test different log file encodings:
 $result = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\success-both-markers" -EncodingCodePage 1251
 $result.Success    # Should be $true
 
-# UTF-8 (for testing compatibility)
+# Wrong encoding (the test data is Windows-1251)
 $result = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\success-both-markers" -EncodingCodePage 65001
-$result            # Should handle without error
+$result.Status     # "NoUpdate": the Cyrillic text is not recognized, and there is no error
 ```
 
 ### 6. Run.ps1 Entry Point Test
@@ -150,9 +151,6 @@ cd C:\Script\MedocUpdateCheck
 
 # Run with your config using server's hostname
 .\Run.ps1 -ConfigPath ".\configs\Config-$env:COMPUTERNAME.ps1"
-
-# Run with verbose output
-.\Run.ps1 -ConfigPath ".\configs\Config-$env:COMPUTERNAME.ps1" -Verbose
 ```
 
 ### 7. Event Log Test
@@ -199,13 +197,13 @@ The script writes messages to Event Log in key=value format for easy parsing:
 **Success message (Event ID 1000):**
 
 ```text
-Server=MY-MEDOC-SERVER | Status=UPDATE_OK | FromVersion=11.02.183 | ToVersion=11.02.184 | UpdateStarted=28.10.2025 05:15:23 | UpdateCompleted=28.10.2025 05:17:20 | Duration=97 | CheckTime=28.10.2025 12:33:45
+Server=MY-MEDOC-SERVER | Status=UPDATE_OK | FromVersion=11.02.183 | ToVersion=11.02.184 | UpdateStarted=28.10.2025 05:15:23 | UpdateCompleted=28.10.2025 05:17:20 | Duration=117 | CheckTime=28.10.2025 12:33:45
 ```
 
 **Failure message (Event ID 1302):**
 
 ```text
-Server=MY-MEDOC-SERVER | Status=UPDATE_FAILED | FromVersion=11.02.183 | ToVersion=11.02.184 | UpdateStarted=28.10.2025 05:15:23 | Reason=Missing required markers: Version confirmation | CheckTime=28.10.2025 12:33:45
+Server=MY-MEDOC-SERVER | Status=UPDATE_FAILED | FromVersion=11.02.183 | ToVersion=11.02.184 | UpdateStarted=28.10.2025 05:15:23 | MarkerV=False | MarkerC=True | OpFound=True | Reason=Missing required markers: Version confirmation | CheckTime=28.10.2025 12:33:45
 ```
 
 **No update message (Event ID 1001):**
@@ -278,7 +276,7 @@ $badConfig = @{
 }
 
 Invoke-MedocUpdateCheck -Config $badConfig
-# Should error and log event ID 1100 (missing required config key) or 1101 (invalid logs directory path)
+# Should error and log event ID 1100 (missing required config key)
 ```
 
 ### 10. Task Scheduler Setup Test
@@ -352,11 +350,8 @@ $cert.PublicKey            # Should be RSA 2048-bit
 # 3. Verify it detects missing requirements and regenerates new certificate
 # 4. Verify new certificate has all proper CMS properties
 
-# Watch for warning messages like:
-# "⚠️  Existing certificate doesn't meet CMS encryption requirements"
-# "    Missing:"
-# "      • Document Encryption EKU (1.3.6.1.4.1.311.80.1)"
-# "      • KeyEncipherment key usage"
+# Watch for a warning like:
+# "Existing certificate doesn't meet CMS encryption requirements (missing: ...). Creating new certificate..."
 ```
 
 **Testing Credential Decryption:**
@@ -386,20 +381,17 @@ $creds.ChatId      # Should contain chat ID
 ### Quick Start
 
 ```powershell
-# Validate all scripts (syntax only - fast)
+# Validate syntax, and code quality if PSScriptAnalyzer is installed
 ./utils/Validate-Scripts.ps1
 
-# Validate with code quality analysis (slower)
-./utils/Validate-Scripts.ps1  # Automatically detects and runs PSScriptAnalyzer if available
-
-# Skip code quality checks for faster validation
+# Validate syntax only (faster)
 ./utils/Validate-Scripts.ps1 -SkipAnalyzer
 
 # Show detailed output including AST types and analyzer details
 ./utils/Validate-Scripts.ps1 -Verbose
 
-# Exclude additional file patterns
-./utils/Validate-Scripts.ps1 -ExcludePattern "*.backup", "archive/*"
+# Exclude additional files (regular expressions, not wildcards)
+./utils/Validate-Scripts.ps1 -ExcludePattern '\.backup$', '[\\/]archive[\\/]'
 ```
 
 ### What It Validates
@@ -419,59 +411,25 @@ $creds.ChatId      # Should contain chat ID
 
 ### Output Examples
 
-#### Syntax-Only Validation (50-200ms)
-
 ```text
-PowerShell Script Validator
-==================================================
-
 Scanning for PowerShell scripts...
-Found 12 script(s)
+Found N script(s)
 
 Validating syntax...
 ✓ lib/MedocUpdateCheck.psm1
-✓ utils/Validate-Scripts.ps1
-✓ tests/MedocUpdateCheck.Tests.ps1
+...
 
-==================================================
 Validation Summary:
-  ✓ Syntax Passed:  12
-  ✗ Syntax Failed:  0
-  ⏱️ Time: 145.23ms
-
-All validations passed! ✅
-```
-
-#### With Code Quality Analysis (4000-5000ms)
-
-```text
-PowerShell Script Validator
-==================================================
-
-PSScriptAnalyzer detected - running quality validation
-
-Scanning for PowerShell scripts...
-Found 12 script(s)
-
-Validating syntax...
-✓ lib/MedocUpdateCheck.psm1
-✓ utils/Validate-Scripts.ps1
-
-Running PSScriptAnalyzer...
-  Found 3 errors, 215 warnings
-
-==================================================
-Validation Summary:
-  ✓ Syntax Passed:  12
+  ✓ Syntax Passed:  N
   ✗ Syntax Failed:  0
   ⚠️ Analyzer Issues:
       • Errors:      0
-      • Warnings:    215
-      • Information: 8
-  ⏱️ Time: 4905.44ms
+      • Warnings:    N
 
 All validations passed! ✅
 ```
+
+The analyzer part appears only if PSScriptAnalyzer is installed. Warnings do not fail the validation.
 
 ### Pre-Commit Validation Workflow
 
@@ -497,7 +455,7 @@ GitHub Actions automatically runs this validation in `.github/workflows/tests.ym
 - Ensures only syntactically correct code reaches test suite
 - Provides early feedback on syntax errors
 
-**See Also:** [AGENTS.md - Validating Changes with PowerShell 7](AGENTS.md#validating-changes-with-powershell-7-pwsh)
+**See Also:** [AGENTS-TESTING.md](AGENTS-TESTING.md)
 
 ---
 
@@ -549,11 +507,8 @@ for compile-time types via `using`, one for runtime module functions). Both are 
 
 ### Running All Tests
 
-Run all tests with verbose output:
-
 ```powershell
-cd C:\Script\MedocUpdateCheck
-Invoke-Pester -Path "tests/MedocUpdateCheck.Tests.ps1" -Verbose
+./tests/Run-Tests.ps1
 ```
 
 ### Running Specific Test Groups
@@ -561,31 +516,21 @@ Invoke-Pester -Path "tests/MedocUpdateCheck.Tests.ps1" -Verbose
 Run only Test-UpdateOperationSuccess tests:
 
 ```powershell
-Invoke-Pester -Path "tests/MedocUpdateCheck.Tests.ps1" -Verbose `
+Invoke-Pester -Path "tests/MedocUpdateCheck.Tests.ps1" -Output Detailed `
     -FullNameFilter "*Test-UpdateOperationSuccess*"
-```
-
-Run only unit tests:
-
-```powershell
-Invoke-Pester -Path "tests/MedocUpdateCheck.Tests.ps1" -Verbose `
-    -FullNameFilter "*Unit Tests*"
 ```
 
 ### Running with Output
 
-Generate test report:
+Generate a JUnit report (as in CI):
 
 ```powershell
-Invoke-Pester -Path "tests/MedocUpdateCheck.Tests.ps1" `
-    -OutputFormat NUnitXml -OutputFile "tests/test-results.xml"
-```
-
-Generate JUnit format (for CI/CD):
-
-```powershell
-Invoke-Pester -Path "tests/MedocUpdateCheck.Tests.ps1" `
-    -OutputFormat JUnitXml -OutputFile "tests/junit-results.xml"
+$c = New-PesterConfiguration
+$c.Run.Path = 'tests'
+$c.TestResult.Enabled = $true
+$c.TestResult.OutputFormat = 'JUnitXml'
+$c.TestResult.OutputPath = 'tests/junit-results.xml'
+Invoke-Pester -Configuration $c
 ```
 
 ### Test Coverage
@@ -630,7 +575,7 @@ This displays:
 **Parameters:**
 
 - `-Coverage` - Enable code coverage measurement
-- `-Verbose` - Show detailed test output
+- `-Verbose` - Show detailed test output (only together with `-Coverage`)
 - `-Filter "pattern"` - Run only tests matching pattern (use wildcards: `*` for any chars, `?` for single char, or exact match)
 - `-PassThru` - Return test results object for further processing
 
@@ -640,119 +585,25 @@ For advanced usage, call Pester directly:
 
 ```powershell
 $results = Invoke-Pester -Path "tests/MedocUpdateCheck.Tests.ps1" -PassThru
-$results.TestResult | Where-Object { $_.Result -eq "Failed" }
+$results.Failed
 ```
 
 ### Event Log Verification in Tests
 
-**Important:** Event Log testing uses mocks and works on all platforms (Windows, macOS, Linux).
+Tests check the returned `ErrorId` / `EventId`. Event Log entries themselves are not checked. Only the "Notification pipeline"
+context mocks `Write-EventLogEntry`. Other tests call the real function, which prints a warning on macOS/Linux and writes to the
+Application log on Windows.
 
-#### Why Mocking Event Log?
-
-The project uses mocks for `Write-EventLogEntry` to:
-
-- ✅ Test on macOS and Linux (Event Log only exists on Windows)
-- ✅ Verify correct EventId and message values are passed
-- ✅ Avoid permissions issues on Windows
-- ✅ Make tests fast and deterministic
-- ✅ Test error paths without needing real errors
-
-#### How Event Log Mocking Works
+To check an Event Log entry in a new test, capture the call with a mock:
 
 ```powershell
-# In test setup (BeforeEach):
-$script:capturedLogEvents = @()
-
-Mock -CommandName Write-EventLogEntry -ModuleName MedocUpdateCheck -MockWith {
-    param($Message, $EventType, $EventId, $EventLogSource, $EventLogName)
-    $script:capturedLogEvents += [pscustomobject]@{
-        Message   = $Message
-        EventType = $EventType
-        EventId   = $EventId
-        Source    = $EventLogSource
+BeforeEach {
+    $script:capturedLogEvents = @()
+    Mock -CommandName Write-EventLogEntry -ModuleName MedocUpdateCheck -MockWith {
+        $script:capturedLogEvents += [pscustomobject]@{ Message = $Message; EventType = $EventType; EventId = $EventId }
     }
 }
-
-# Then in test:
-$result = Invoke-MedocUpdateCheck -Config $config
-
-# Verify Event Log was called:
-$logEntry = $script:capturedLogEvents |
-    Where-Object { $_.EventId -eq ([int][MedocEventId]::EncodingError) }
-$logEntry | Should -Not -BeNullOrEmpty
-$logEntry.EventType | Should -Be "Error"
 ```
-
-**Key Points:**
-
-- Mock is scoped to the module (`-ModuleName MedocUpdateCheck`)
-- Captured events are stored in `$script:capturedLogEvents`
-- Tests verify both EventId and EventType are correct
-- Works identically on all platforms
-
-#### Error Path Coverage
-
-All error paths are tested to ensure they log to Event Log with correct EventId:
-
-| Error Path | EventId | Type | Test |
-|---|---|---|---|
-| PlannerLogMissing | 1200 | Error | ✅ Line 233-252 |
-| EncodingError | 1204 | Error | ✅ Line 254-280 |
-| UpdateLogMissing | 1201 | Error | ✅ Integration test |
-| ConfigInvalidValue | 1101 | Error | ✅ Integration test |
-| TelegramSendError | 1401 | Error | ✅ Line 282-304 |
-| Success | 1000 | Information | ✅ Integration test |
-| NoUpdate | 1001 | Information | ✅ Integration test |
-
-#### Writing New Event Log Tests
-
-When adding tests that verify Event Log entries:
-
-1. **Set up mock in BeforeEach:**
-
-   ```powershell
-   Mock -CommandName Write-EventLogEntry -ModuleName MedocUpdateCheck -MockWith {
-       param($Message, $EventType, $EventId, [string]$EventLogSource, [string]$EventLogName)
-       $script:capturedLogEvents += [pscustomobject]@{
-           Message = $Message
-           EventType = $EventType
-           EventId = $EventId
-       }
-   }
-   ```
-
-2. **Run function and verify:**
-
-   ```powershell
-   $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -ErrorAction SilentlyContinue
-
-   # Verify Event Log entry
-   $logEntry = $script:capturedLogEvents |
-       Where-Object { $_.EventId -eq ([int][MedocEventId]::EncodingError) } |
-       Select-Object -Last 1
-   $logEntry | Should -Not -BeNullOrEmpty
-   $logEntry.EventType | Should -Be "Error"
-   ```
-
-3. **Assert message content if needed:**
-
-   ```powershell
-   $logEntry.Message | Should -Match "pattern describing the error"
-   ```
-
-#### Platform-Specific Notes
-
-**Windows:**
-
-- Tests run with mocked Event Log (doesn't hit real Event Log)
-- In production, code actually writes to Windows Event Log
-- Validation happens in production environment
-
-**macOS/Linux:**
-
-- Tests run with mocked Event Log
-- Event Log function gracefully handles unsupported platform (writes warning, continues)
-- Focus is on message formatting and logging calls, not platform integration
 
 ### Platform-Specific Tests (Windows-Only Features)
 
@@ -763,223 +614,31 @@ macOS/Linux. This reflects the reality that while core update detection logic is
 cross-platform, some operational features (credential encryption, task scheduling) depend on
 Windows APIs.
 
-**Current Status:**
-
-- Run `./tests/Run-Tests.ps1` for current pass/fail/skip counts on your platform.
-- Some Windows-specific tests are intentionally skipped on non-Windows platforms.
-- Three Windows CI failures are currently known (Pester limitation documented below).
+Run `./tests/Run-Tests.ps1` for current numbers. A few tests are skipped on each platform. No failure is expected on any
+platform: investigate every failed test.
 
 #### Known Issues: Pester InModuleScope Mocking on Windows
 
-**Problem:** Three EventLog error handling tests consistently fail on Windows CI with
-`ParameterBindingException`, despite:
+Three error-handling tests are skipped on Windows, because Pester throws `ParameterBindingException` when it mocks functions
+inside `InModuleScope` there:
 
-- ✅ Passing on macOS/Linux
-- ✅ Using identical mock syntax to working tests
-- ✅ Having all required mocks present
+- "Should warn when creating source fails"
+- "Should warn when event log handle creation fails"
+- "Should fail when checkpoint directory cannot be created"
 
-**Affected Tests:**
+The first two are defined only on Windows, so they currently run on no platform. The third runs on macOS/Linux.
 
-- "Should warn when creating source fails" (see "Write-EventLogEntry - Error handling" context)
-- "Should warn when event log handle creation fails" (see "Write-EventLogEntry - Error handling" context)
-- "Should fail when checkpoint directory cannot be created" (see "Invoke-MedocUpdateCheck - Notification pipeline" context)
+Background: Pester issues [#1554](https://github.com/pester/Pester/issues/1554),
+[#1308](https://github.com/pester/Pester/issues/1308) and [#305](https://github.com/pester/Pester/issues/305).
 
-**Root Cause:** When Pester mocks functions inside `InModuleScope` on Windows and a mocked
-function is called, Windows PowerShell's parameter binding resolution for functions that wrap
-.NET APIs (like `System.Diagnostics.EventLog`) triggers a `ParameterBindingException`.
-This is a known Pester limitation on Windows.
+#### What Has No Automated Test
 
-**Research Evidence:**
+- **Credential encryption and certificates:** the tests in `tests/Utilities.Tests.ps1` check formats and constants only. They do
+  not run `Setup-Credentials.ps1` or `Get-TelegramCredentials.ps1`.
+- **Task Scheduler:** the tests check constants and strings. They do not create a task.
+- **`Run.ps1`:** no test runs it.
 
-- [Pester Issue #1554](https://github.com/pester/Pester/issues/1554):
-  "Using a param-block inside MockWith behaves strangely"
-- [Pester Issue #1308](https://github.com/pester/Pester/issues/1308):
-  "Cannot execute mock - ParameterBindingException"
-- [Pester Issue #305](https://github.com/pester/Pester/issues/305):
-  "Cannot retrieve dynamic parameters"
-
-**Attempted Fixes (all failed):**
-
-1. ❌ Added missing mocks (following pattern from working test)
-2. ❌ Changed mocks to return values instead of throwing errors
-3. ❌ Removed/added param blocks in various combinations
-4. ❌ Changed mock syntax (with/without `-MockWith` parameter)
-5. ❌ Made ParameterFilter more specific for checkpoint test
-
-**Impact Assessment:**
-
-- ✅ Core EventLog functionality IS tested (working test at line 544 passes on all platforms)
-- ✅ Production code works correctly on Windows (validated manually)
-- ❌ Edge case error handling tests fail due to Pester limitation
-- ℹ️ Failing tests cover scenarios: source creation failure, handle creation failure,
-  checkpoint directory errors
-
-**Workaround:** These tests are documented as known failures in the codebase. The functionality
-they test is validated manually on Windows servers before deployment. See test file comments
-for full details.
-
-**Status:** Unresolved platform-specific Pester limitation. See test file "Known Issues" comment block.
-
-**Test Platform Coverage Matrix:**
-
-| Test Category | Windows | macOS | Linux | Notes |
-|---|---|---|---|---|
-| **Core Update Detection** | ✅ All | ✅ All | ✅ All | Log parsing, marker validation, 2-marker system |
-| **Message Formatting** | ✅ All | ✅ All | ✅ All | Event log messages, notification text |
-| **Configuration Validation** | ✅ All | ✅ All | ✅ All | Parameter validation, file path checks |
-| **Telegram Integration** | ✅ All | ✅ All | ✅ All | Mocked API calls, message formatting |
-| **Event Log Writing** | ✅ All (mocked) | ✅ All (mocked) | ✅ All (mocked) | Cross-platform mocking works everywhere |
-| **CMS Credential Encryption** | ✅ 3 tests | ⏭️ 3 skip | ⏭️ 3 skip | Real encrypt/decrypt tests; Windows certificate APIs required |
-| **Certificate Validation** | ✅ Multiple | ⏭️ Skip | ⏭️ Skip | Setup-Credentials.ps1 validation logic |
-| **Task Scheduler Setup** | ✅ 1 test | ⏭️ 1 skip | ⏭️ 1 skip | Windows Task Scheduler COM API required |
-
-#### CMS Credential Encryption Tests (Windows-Only)
-
-**Why Skipped on Non-Windows:**
-
-PowerShell's CMS (Cryptographic Message Syntax) cmdlets depend on Windows Certificate Store and Windows PKI:
-
-- `Protect-CmsMessage` - Requires Windows Certificate Store
-- `Unprotect-CmsMessage` - Requires access to private keys in LocalMachine\My
-- Certificate operations - Depend on Windows Certificate Provider
-
-**What These Tests Cover:**
-
-The "Certificate encryption and decryption workflow" context tests actual encryption functionality:
-
-- ✅ Real credential encryption using `Protect-CmsMessage`
-- ✅ Real credential decryption using `Unprotect-CmsMessage`
-- ✅ JSON payload integrity verification
-- ✅ Certificate presence verification in LocalMachine store
-- ✅ Certificate property validation (subject, expiration, private key)
-- ✅ Graceful handling when certificate doesn't exist yet
-
-**Test Skip Details:**
-
-```powershell
-# See "Certificate encryption and decryption workflow" context in tests/MedocUpdateCheck.Tests.ps1
-It "Should encrypt and decrypt credential data successfully" -Skip:(
-    $PSVersionTable.Platform -and $PSVersionTable.Platform -ne "Win32NT"
-) {
-    # Real encryption/decryption test - skipped on non-Windows
-    # Reason: Requires Windows Certificate Store and private key access
-}
-```
-
-**Running on Windows:**
-
-```powershell
-# All 13 CMS tests run normally on Windows
-./tests/Run-Tests.ps1
-
-# Filter to run only CMS tests:
-Invoke-Pester -Path ./tests/MedocUpdateCheck.Tests.ps1 `
-    -FullNameFilter "*CMS*"
-```
-
-**Behavior on Non-Windows (Development/CI):**
-
-- ⏭️ Tests are skipped (marked as "-Skip")
-- ✅ No test failures
-- ✅ Test count accurate (skip counted correctly)
-- 📝 Clear documentation in test file explains why
-
-#### Task Scheduler Tests (Windows-Only)
-
-**Why Skipped on Non-Windows:**
-
-Windows Task Scheduler is exclusively Windows-based:
-
-- No equivalent on macOS (uses LaunchAgents) or Linux (uses cron/systemd)
-- Depends on Windows Registry for task configuration
-- Depends on Task Scheduler COM API (Windows only)
-- PowerShell cmdlets (`Get-ScheduledTask`, `Register-ScheduledTask`) only work on Windows
-
-**What These Tests Cover:**
-
-- Administrator privilege requirement validation
-- PowerShell 7+ version detection
-- Task creation with proper script path
-- Task persistence validation
-- Running as SYSTEM user context
-
-**Test Skip Details:**
-
-```powershell
-# See "Setup-ScheduledTask.ps1 - Task Scheduler Integration" describe block in tests/Utilities.Tests.ps1
-Describe "Setup-ScheduledTask.ps1 - Task Scheduler Integration" {
-    Context "Administrative requirements" {
-        It "Should require Administrator privileges" -Skip:(-not $IsWindows) {
-            # Gracefully skip: Task Scheduler is Windows-only feature
-        }
-    }
-}
-```
-
-**Running on Windows:**
-
-```powershell
-# All Task Scheduler tests run normally on Windows
-./tests/Run-Tests.ps1
-
-# Filter to run only setup tests:
-Invoke-Pester -Path ./tests/Utilities.Tests.ps1 `
-    -FullNameFilter "*Setup*"
-```
-
-**Behavior on Non-Windows (Development/CI):**
-
-- ⏭️ Tests are skipped (marked as "-Skip")
-- ✅ No test failures
-- ✅ Test count accurate
-- 📝 Clear documentation in test file explains why
-
-#### Mocking Event Log Works on All Platforms
-
-**Important Distinction:**
-
-Event Log functionality is NOT skipped - it's **mocked on all platforms**:
-
-```powershell
-# Event Log mocking (works on Windows, macOS, Linux)
-Mock -CommandName Write-EventLogEntry -ModuleName MedocUpdateCheck -MockWith {
-    # Capture the call without actually accessing Windows Event Log
-}
-```
-
-**Why Mocking Works Cross-Platform:**
-
-- ✅ Tests verify the correct EventId and message are passed
-- ✅ Tests don't depend on Windows Event Log existing
-- ✅ Identical behavior on all platforms
-- ✅ No platform-specific skips needed for Event Log tests
-
-#### CI/CD Interpretation Guide
-
-When running tests in CI/CD pipelines, interpret results correctly:
-
-**On Windows CI/CD:**
-
-```text
-Tests Passed:  196
-Tests Skipped: 0          ← All tests run, nothing skipped
-Tests Failed:  0
-```
-
-**On Linux/macOS CI/CD (e.g., GitHub Actions runners):**
-
-```text
-Tests Passed:  194        ← All portable tests pass
-Tests Skipped: 2          ← CMS + Task Scheduler (expected & documented)
-Tests Failed:  0          ← No failures
-```
-
-**What This Means:**
-
-- ✅ Skipped tests are **expected and documented** (not failures)
-- ✅ Core functionality is well-tested on all platforms
-- ⚠️ Windows-specific features only validated on Windows
-- 📝 Each skip has clear documentation explaining the reason
+Check these manually on Windows (see the manual tests above).
 
 #### Adding New Platform-Specific Tests
 
@@ -1007,11 +666,7 @@ When adding tests for Windows-only features:
    }
    ```
 
-3. **Update the platform matrix** in this documentation
-
-4. **Run tests on all platforms** to verify:
-   - Windows: All tests pass
-   - macOS/Linux: Correct tests are skipped with clear reason
+3. **Check both platforms:** run the tests locally, then check the skipped tests in the CI results (Windows)
 
 ## Test Data
 
@@ -1022,6 +677,8 @@ Test data directories are provided in `tests/test-data/`. Each contains M.E.Doc 
 - **failure-missing-completion-marker** - Completion marker missing (operation incomplete)
 - **failure-no-update-detected** - No update operation found in logs
 - **failure-no-update-log** - Planner shows update trigger but update_*.log file is missing (treated as FAILED)
+- **failure-trailing-incomplete** - A completed update followed by one that never finishes (treated as FAILED)
+- **success-planner-multi-file** - Old `Planner.log` plus newer `Planner=PID` files
 - **success-new-format** - Update completes using the multi-phase log format (`update=PID_YYYY-MM-DD.log`)
 - **success-new-format-with-extraction** - Multi-phase update with extraction step
 - **success-new-format-multiple-files** - Multi-phase update producing multiple log files
@@ -1031,19 +688,8 @@ messages. See `tests/test-data/README.md` for detailed documentation of each sce
 
 ### Test Artifacts Cleanup
 
-The test suite automatically cleans up temporary checkpoint files (`checkpoint-*.txt`) after each test run completes, regardless of pass/fail/skip outcome.
-
-**Why:** Prevents accumulation of test artifacts in the working directory and maintains clean repository state.
-
-**What happens:**
-
-- Temporary checkpoint files created during `Invoke-MedocUpdateCheck` tests are removed
-- Actual test fixtures (`.log` files) are preserved
-- Cleanup runs in the `AfterAll` block, guaranteeing cleanup even if tests fail
-
-**Git protection:** Test artifacts are also excluded by `.gitignore` as a secondary safeguard.
-
-**For developers:** You don't need to manually clean checkpoint files; the test suite handles this automatically.
+`AfterAll` deletes the folders listed in `$script:tempDirectories`. If your test creates files, create a folder under
+`[System.IO.Path]::GetTempPath()` and add it to that list. Do not create files in `tests/test-data/`.
 
 ## Continuous Integration
 
@@ -1053,8 +699,13 @@ To integrate testing into your CI/CD pipeline (GitHub Actions, Azure Pipelines, 
 # Example CI/CD script
 $ErrorActionPreference = "Stop"
 Install-Module Pester -Force
-$results = Invoke-Pester -Path "tests/MedocUpdateCheck.Tests.ps1" `
-    -OutputFormat JUnitXml -OutputFile "results.xml" -PassThru
+$c = New-PesterConfiguration
+$c.Run.Path = 'tests'
+$c.Run.PassThru = $true
+$c.TestResult.Enabled = $true
+$c.TestResult.OutputFormat = 'JUnitXml'
+$c.TestResult.OutputPath = 'results.xml'
+$results = Invoke-Pester -Configuration $c
 exit $results.FailedCount
 ```
 
@@ -1093,13 +744,13 @@ Get-WinEvent -FilterHashtable @{
 } -MaxEvents 20
 ```
 
-**View only success events (Level 0):**
+**View success and no-update events (Level 4):**
 
 ```powershell
 Get-WinEvent -FilterHashtable @{
     LogName = 'Application'
     ProviderName = 'M.E.Doc Update Check'
-    Level = 0
+    Level = 4
 } -MaxEvents 10
 ```
 
@@ -1138,10 +789,9 @@ Get-WinEvent -FilterHashtable @{
 
 | Level | Meaning | Used by script |
 |-------|---------|---|
-| 0 | Success (informational) | ✅ Success messages |
 | 2 | Error | ✅ Error events |
 | 3 | Warning | ⚠️ Warning events |
-| 4 | Information | ℹ️ Info messages |
+| 4 | Information | ✅ Success and no-update events |
 
 ## Troubleshooting Tests
 
@@ -1157,7 +807,7 @@ Get-Module Pester -ListAvailable
 Update-Module Pester
 
 # Run with ExecutionPolicy Bypass
-powershell -ExecutionPolicy Bypass -Command "Invoke-Pester -Path tests/MedocUpdateCheck.Tests.ps1 -Verbose"
+pwsh -NoProfile -ExecutionPolicy Bypass -File ./tests/Run-Tests.ps1
 ```
 
 ### Module Import Issues
@@ -1169,7 +819,7 @@ If module fails to import during tests:
 Remove-Module MedocUpdateCheck -ErrorAction SilentlyContinue
 
 # Verify module syntax
-Test-ModuleManifest ".\lib\MedocUpdateCheck.psm1" -ErrorAction Continue
+./utils/Validate-Scripts.ps1 -SkipAnalyzer
 
 # Check module file
 Get-Content ".\lib\MedocUpdateCheck.psm1" -Head 20
@@ -1184,7 +834,7 @@ If sample logs aren't found:
 Test-Path "tests/test-data/"
 
 # List available test logs
-Get-ChildItem "tests/test-data/" -Filter "*.txt"
+Get-ChildItem "tests/test-data/" -Recurse -Filter "*.log"
 
 # Create missing logs manually if needed
 ```
@@ -1256,39 +906,17 @@ Describe "New Feature - Unit Tests" {
 
 ## Test Coverage Analysis
 
-### Current Test Coverage: EXCELLENT ✅
+### Measuring Coverage
 
-The project has comprehensive automated test coverage. Run tests to verify:
+Run the tests with coverage to see current numbers:
 
 ```powershell
-./tests/Run-Tests.ps1
+./tests/Run-Tests.ps1 -Coverage
 ```
-
-#### Coverage Breakdown
-
-| Component | Tests | Status | Notes |
-|-----------|-------|--------|-------|
-| **Dual-Log Validation** | 14 | ✅ Excellent | Success, failure, missing flags, timeout scenarios |
-| **Message Formatting (Telegram)** | 9 | ✅ Excellent | Version, date/time, duration, flag details |
-| **Message Formatting (Event Log)** | 9 | ✅ Excellent | Key=value structure, flag details, SIEM compatibility |
-| **Enhanced Fields** | 6 | ✅ Excellent | Version extraction, timestamp extraction, duration calculation |
-| **Checkpoint Operations** | 12 | ✅ Excellent | Filename generation, timestamp parsing, edge cases |
-| **Encoding Validation** | 3 | ✅ Good | Standard and invalid codepage handling |
-| **Configuration Validation** | 6 | ✅ Good | Required keys, structure validation |
-| **Error Handling** | 2 | ✅ Good | Missing files and error scenarios |
-| **Write-EventLogEntry** | 2 | ⚠️ Fair | Basic parameter validation |
-| **Module Exports** | 5 | ✅ Good | All 6 functions exported (including Format-* functions) |
-| **Timestamp Regex Pattern Validation** | 3 | ✅ Excellent | 4-digit year (Planner.log), 2-digit year (update_*.log / update=PID_*.log), format distinction |
-| **Timestamp Format Handling** | 3 | ✅ Excellent | Milliseconds, log ID/level handling, line iteration |
-| **Timestamp Edge Cases** | 3 | ✅ Excellent | Single-line files, UpdateTime consistency, checkpoint filtering |
-| **Misc/Integration** | 27 | ✅ Excellent | Combined scenario testing, Invoke-MedocUpdateCheck |
-| **Total** | Check with `./tests/Run-Tests.ps1` | **EXCELLENT** | Comprehensive 2-marker + timestamp regex coverage, production-ready |
 
 #### Code Coverage Metrics (Production vs Setup Code)
 
-### Important: Understanding Coverage Percentage
-
-The overall coverage percentage reported by the workflow includes both testable production code and untestable setup tools. To understand coverage properly:
+Coverage is measured for `lib/` and `Run.ps1` only. `utils/` is not measured. No test runs `Run.ps1`, which lowers the total.
 
 ### Breakdown by Component Type
 
@@ -1296,11 +924,11 @@ The overall coverage percentage reported by the workflow includes both testable 
 |-----------|------|-------------|-------|
 | **lib/MedocUpdateCheck.psm1** | Production | ✅ Fully tested | Core business logic (log parsing, update detection) |
 | **lib/ConfigValidation.psm1** | Production | ✅ Fully tested | Configuration validation functions |
-| **Run.ps1** | Production | ⚠️ Indirect | Entry point orchestrator (covered via lib tests) |
+| **Run.ps1** | Production | ⚠️ Indirect | Entry point (no test runs it) |
 | **Production Code Average** | - | **✅ Excellent** | Run `./tests/Run-Tests.ps1` to check current % |
 | **utils/Setup-Credentials.ps1** | Setup Tool | ❌ Not testable | Interactive CLI + Windows certificates (requires manual testing) |
 | **utils/Setup-ScheduledTask.ps1** | Setup Tool | ❌ Not testable | Admin-only task creation (system-level operation) |
-| **utils/Get-TelegramCredentials.ps1** | Helper | ⚠️ Indirect | Decryption helper (tested via config loading) |
+| **utils/Get-TelegramCredentials.ps1** | Helper | ⚠️ Indirect | Decryption helper (tests check formats only) |
 | **utils/Validate-Config.ps1** | Wrapper | ⚠️ Indirect | Validation wrapper (lib functions are tested) |
 | **utils/Validate-Scripts.ps1** | Meta-tool | ❌ Not testable | Syntax validator (validates other code) |
 | **configs/Config.template.ps1** | Template | ❌ N/A | Template file (not executable code) |
@@ -1440,134 +1068,13 @@ Since unit testing isn't practical, utils are validated through:
 - ✅ Code review (manual inspection during PR review)
 - ✅ Manual testing (user testing on actual Windows before deployment)
 
-### Understanding Overall Coverage Percentage
+### What Is Not Tested Automatically
 
-The overall coverage percentage reported includes setup scripts that are intentionally not unit-tested. To get accurate picture:
+- Real Telegram delivery, scheduled task execution, certificates and credential encryption
+- `Run.ps1` and the scripts in `utils/`
+- Large log files, network timeouts and parallel runs
 
-- **Production code coverage:** Check lib/ files (should be 80%+) ✅
-- **Overall reported coverage:** Includes untestable setup tools (will appear lower)
-- **What this means:** Lower overall % is expected and normal, not a sign of poor testing
-
-Run `./tests/Run-Tests.ps1` to see current metrics. Focus on production code (lib/) coverage for code quality assessment.
-
-#### What's Tested Well ✅
-
-1. **Log Parsing & Detection** (14 tests)
-   - Successful update completion
-   - Failed updates
-   - Timeout scenarios
-   - Checkpoint-based filtering
-   - Windows-1251 encoding support
-   - Parameter validation
-
-2. **Timestamp Regex Pattern Validation** (9 tests)
-   - Planner.log with 4-digit year format (DD.MM.YYYY)
-   - update_*.log / update=PID_*.log with 2-digit year format (DD.MM.YY)
-   - Distinction between different timestamp formats
-   - Milliseconds handling in update_*.log
-   - Log ID and INFO level parsing
-   - Full line iteration for duration calculation
-   - Single-line file edge cases
-   - UpdateTime vs UpdateStartTime consistency
-   - Checkpoint timestamp format compatibility
-
-3. **Error Handling** (8 tests)
-   - Missing log files
-   - Missing parameters
-   - Invalid parameter values
-   - API errors (mocked)
-
-4. **Configuration** (5 tests)
-   - Required keys validation
-   - Default values application
-   - Missing config rejection
-
-#### What's NOT Tested ⚠️
-
-1. **Integration Tests** - Only 5% coverage
-   - No full workflow tests (log parsing → notification → checkpoint)
-   - Checkpoint file creation/updates untested
-   - Notification content not verified
-
-2. **Real-World Scenarios**
-   - Large log files (>1MB)
-   - Network timeouts
-   - File permission errors
-   - Clock skew or time changes
-   - Concurrent executions
-
-3. **End-to-End Testing**
-   - Actual Telegram bot integration (requires real credentials)
-   - Scheduled task execution
-   - Real M.E.Doc log files
-
-### Test Quality Metrics
-
-**Unit Tests:** 57/72 (79%)
-
-- Individual function testing (log parsing, message formatting, checkpoint operations, encoding, error handling)
-- Parameter validation
-- Error scenarios
-- Edge cases (timestamps, special characters, marker validation)
-- ✅ Excellent coverage
-
-**Integration Tests:** 15/72 (21%)
-
-- Dual-log scenario testing (success, failure, missing flags, timeout) — covers both single-phase and multi-phase log formats
-- Multi-function workflows
-- Configuration validation
-- Module exports
-- Invoke-MedocUpdateCheck workflows
-- ✅ Comprehensive coverage
-
-**End-to-End Tests:** 0/72 (0%)
-
-- Real service integration (Telegram API, Event Log)
-- User scenario simulation
-- Manual testing required
-- ✗ Not automated (mocked in unit tests)
-
-### Deployment Readiness
-
-| Metric | Status | Comment |
-|--------|--------|---------|
-| Core logic tested | ✅ Yes | All critical paths covered |
-| Error cases covered | ✅ Yes | Graceful failures verified |
-| Parameter validation | ✅ Yes | Invalid inputs rejected |
-| Real-world ready | ⚠️ Partial | Needs manual testing before production |
-| Safe to deploy | ✅ Yes | With post-deployment monitoring |
-
-### Recommended Future Improvements
-
-**High Priority** (Would catch real bugs):
-
-1. Add 5-10 integration tests for full workflow
-2. Add checkpoint file operation tests
-3. Add notification content validation tests
-4. Add Invoke-MedocUpdateCheck error scenario tests
-
-**Medium Priority** (Nice to have):
-
-1. Add edge case tests (large files, rapid updates)
-2. Add performance tests
-3. Add mock-based Telegram verification tests
-
-**Low Priority** (Cosmetic):
-
-1. Add actual Event Log writing tests
-2. Add module reload scenario tests
-3. Add multi-version PowerShell tests
-
-### Conclusion
-
-The test suite is **adequate for production deployment** with the following caveats:
-
-- ✅ Core business logic is thoroughly tested
-- ✅ Parameter validation is complete
-- ⚠️ Integration between components should be manually verified
-- ⚠️ Real-world scenarios require manual testing before deploying to critical systems
-
-See [Test Data section](#test-data) below for test data format and specifications.
+Test these manually on Windows before you deploy to an important server.
 
 ## Message Format Reference
 
@@ -1595,8 +1102,7 @@ Checked: 28.10.2025 12:33:45
 Version: 11.02.183 → 11.02.184
 Started: 28.10.2025 11:32:14
 Failed at: 28.10.2025 11:47:15
-Markers: ✗ Version (V), ✓ Completion (C)
-Reason: Missing version confirmation in update log (update_*.log or update=PID_*.log)
+Reason: Missing required markers: Version confirmation
 Checked: 28.10.2025 11:50:06
 ```
 
@@ -1614,13 +1120,13 @@ Messages written to Windows Event Log use key=value format for machine-readabili
 #### Event Log Success Example
 
 ```text
-Server=MY-MEDOC-SERVER | Status=UPDATE_OK | FromVersion=11.02.183 | ToVersion=11.02.184 | StartTime=05:15:23 | Duration=1.95m | CheckTime=28.10.2025 12:33:45
+Server=MY-MEDOC-SERVER | Status=UPDATE_OK | FromVersion=11.02.183 | ToVersion=11.02.184 | UpdateStarted=28.10.2025 05:15:23 | UpdateCompleted=28.10.2025 05:17:20 | Duration=117 | CheckTime=28.10.2025 12:33:45
 ```
 
 #### Event Log Failure Example
 
 ```text
-Server=MY-MEDOC-SERVER | Status=UPDATE_FAILED | FromVersion=11.02.183 | ToVersion=11.02.184 | StartTime=11:32:14 | FailureReason=TIMEOUT_15_MINUTES | CheckTime=28.10.2025 11:35:06
+Server=MY-MEDOC-SERVER | Status=UPDATE_FAILED | FromVersion=11.02.183 | ToVersion=11.02.184 | UpdateStarted=28.10.2025 11:32:14 | MarkerV=False | MarkerC=True | OpFound=True | Reason=Missing required markers: Version confirmation | CheckTime=28.10.2025 11:50:06
 ```
 
 #### Event Log No Update Example
@@ -1637,12 +1143,16 @@ All major functions return status objects (hashtables) with consistent structure
 
 Every call to `Test-UpdateOperationSuccess` returns an object with these fields:
 
-- **`Status`** (string): One of `"Success"`, `"NoUpdate"`, or `"Error"`
+- **`Status`** (string): One of `"Success"`, `"Failed"`, `"NoUpdate"`, or `"Error"`
 - **`ErrorId`** (MedocEventId enum): Numeric ID for categorizing the result (1000-1900+)
 - **Additional fields** (vary by status):
-  - Success: `Success`, `TargetVersion`, `UpdateTime`, `MarkerVersionConfirm`, `MarkerCompletionMarker`
-  - NoUpdate: Only Status + ErrorId (minimal)
+  - Success and Failed: `Success`, `FromVersion`, `ToVersion`, `TargetVersion` (last part only, e.g. `"186"`), `UpdateTime`,
+    `MarkerVersionConfirm`, `MarkerCompletionMarker`, `OperationFound`, `Reason`
+  - NoUpdate: `Message`
   - Error: `Message` explaining what went wrong
+
+`Invoke-MedocUpdateCheck` returns an object with `Outcome` (`Success`, `NoUpdate`, `UpdateFailed` or `Error`), `EventId`,
+`NotificationSent` and `UpdateResult`.
 
 #### EventID Reference (MedocEventId Enum)
 
@@ -1656,12 +1166,12 @@ The module uses a centralized enum for event categorization. Use these IDs when 
 | **Configuration** | 1101 | `ConfigInvalidValue` | Configuration value invalid |
 | **Environment** | 1200 | `PlannerLogMissing` | Planner log not found (neither `Planner.log` nor `Planner=PID_YYYY-MM-DD.log`) |
 | **Environment** | 1201 | `UpdateLogMissing` | Update log not found (neither `update_YYYY-MM-DD.log` nor `update=PID_YYYY-MM-DD.log`) |
-| **Environment** | 1202 | `LogsDirectoryMissing` | Logs directory not found |
+| **Environment** | 1202 | `LogsDirectoryMissing` | Logs directory disappeared during the run (a wrong path gives 1101) |
 | **Environment** | 1203 | `CheckpointDirCreationFailed` | Failed to create checkpoint directory |
-| **Environment** | 1204 | `EncodingError` | Error reading logs with Windows-1251 encoding |
-| **Validation** | 1302 | `Failed` | Missing required markers (version or completion) |
-| **Notification** | 1400 | `TelegramAPIError` | Telegram API error |
-| **Notification** | 1401 | `TelegramSendError` | Failed to send Telegram message |
+| **Environment** | 1204 | `EncodingError` | Log file could not be read |
+| **Validation** | 1302 | `UpdateValidationFailed` | Missing required markers (version or completion) |
+| **Notification** | 1400 | `TelegramAPIError` | Telegram reported a failure without an HTTP error (rare) |
+| **Notification** | 1401 | `TelegramSendError` | Network error, or Telegram rejected the request (bad token or chat ID) |
 | **Checkpoint** | 1500 | `CheckpointWriteError` | Failed to write checkpoint file |
 | **General** | 1900 | `GeneralError` | Unexpected error (catch-all) |
 
@@ -1679,7 +1189,7 @@ Get-WinEvent -FilterHashtable @{
 Get-WinEvent -FilterHashtable @{
     LogName = 'Application'
     ProviderName = 'M.E.Doc Update Check'
-    ID = 1302  # Failed (missing markers)
+    ID = 1302  # UpdateValidationFailed (missing markers)
 } -MaxEvents 10
 
 # View no-update events (EventID 1001 - informational, not errors)
@@ -1692,12 +1202,12 @@ Get-WinEvent -FilterHashtable @{
 
 ### Version Parsing
 
-The script parses version strings from M.E.Doc logs using the `Get-VersionInfo` function. M.E.Doc logs use a standard format with hyphen as separator:
+`Test-UpdateOperationSuccess` reads the versions from the update file name in the Planner logs. The names use a standard format with hyphen as separator:
 
 - **Format**: `ezvit.{FromVersion}-{ToVersion}.upd`
 - **Example**: `ezvit.11.02.183-11.02.184.upd` → FromVersion: `11.02.183`, ToVersion: `11.02.184`
 
-See [lib/MedocUpdateCheck.psm1](lib/MedocUpdateCheck.psm1#L16-L54) for implementation details.
+See `Test-UpdateOperationSuccess` in [lib/MedocUpdateCheck.psm1](lib/MedocUpdateCheck.psm1).
 
 ## Event Log Query Examples
 
@@ -1803,8 +1313,7 @@ Checked: 28.10.2025 22:33:26
 Version: 11.02.185 → 11.02.186
 Started: 23.10.2025 05:00:00
 Failed at: 23.10.2025 05:25:15
-Markers: ✗ Version (V), ✓ Completion (C)
-Reason: Missing version confirmation in update log (update_*.log or update=PID_*.log)
+Reason: Missing required markers: Version confirmation
 Checked: 28.10.2025 22:33:26
 ```
 
@@ -1828,7 +1337,7 @@ Server=MY-MEDOC-SERVER | Status=UPDATE_OK | FromVersion=11.02.185 | ToVersion=11
 **Failure Output (includes validation flag details):**
 
 ```text
-Server=MY-MEDOC-SERVER | Status=UPDATE_FAILED | FromVersion=11.02.185 | ToVersion=11.02.186 | UpdateStarted=23.10.2025 05:00:00 | Reason=Missing required markers: Version confirmation | CheckTime=28.10.2025 22:33:26
+Server=MY-MEDOC-SERVER | Status=UPDATE_FAILED | FromVersion=11.02.185 | ToVersion=11.02.186 | UpdateStarted=23.10.2025 05:00:00 | MarkerV=False | MarkerC=True | OpFound=True | Reason=Missing required markers: Version confirmation | CheckTime=28.10.2025 22:33:26
 ```
 
 ---
@@ -1838,77 +1347,23 @@ Server=MY-MEDOC-SERVER | Status=UPDATE_FAILED | FromVersion=11.02.185 | ToVersio
 ### Overview
 
 The checkpoint mechanism prevents duplicate Telegram notifications when running the update
-check multiple times per day. The function only sends notifications for updates detected
-*after* the last run.
+check multiple times per day. Each update is reported once. Later runs send `NO UPDATE`.
 
 ### Checkpoint Mechanism
 
-1. **First Run (No Checkpoint)**
+1. The first run has no checkpoint, so it reads all log entries.
+2. Each run looks only for updates since the time in the checkpoint file.
+3. Each completed check saves the current time to the checkpoint file, then sends the Telegram message.
 
-   When you run the update check for the first time:
-
-   - No checkpoint file exists
-   - The function processes all M.E.Doc log entries
-   - Updates detected are logged and notifications sent
-   - Checkpoint file is created with current timestamp
-
-   ```text
-   Timeline: [No checkpoint] → [Log entries] → [Detect update] → [Send notification] → [Create checkpoint]
-   ```
-
-2. **Subsequent Runs (Checkpoint Exists)**
-
-   When you run the update check again:
-
-   - Checkpoint file exists with timestamp from last run
-   - The function filters log entries using `SinceTime` parameter
-   - Only entries *after* the checkpoint time are processed
-   - Duplicate updates are skipped (already processed)
-   - Checkpoint file is updated with new timestamp
-
-   ```text
-   Timeline: [Old checkpoint time] <--- Filter starts here ---> [New log entries] → [No old updates] → [Update checkpoint]
-   ```
+If sending fails, that update is not reported again: the checkpoint is already saved. Check the Event Log for Event ID 1401.
 
 ### Example Scenario
 
-**10:00 AM** - First run:
-
-```text
-- Planner.log has entry: "23.10.2025 05:00:00 Update started..."
-- No checkpoint exists
-- Function processes this entry
-- Sends notification: "Update successful"
-- Creates checkpoint with timestamp: 10:00 AM
-
-Checkpoint file contents: "10:00:00"
-```
-
-**11:00 AM** - Second run (same server, within one hour):
-
-```text
-- Planner.log still has: "23.10.2025 05:00:00 Update started..."
-- Checkpoint says: Last checked at 10:00 AM
-- Function filters: Show only log entries after 10:00 AM
-- Result: Old update entry is filtered out
-- No notification sent (already notified)
-- Checkpoint remains: 10:00 AM
-
-Result: NO duplicate notification sent ✅
-```
-
-**Next Day** - Third run (different update):
-
-```text
-- Planner.log now has: "24.10.2025 03:00:00 Update started..."
-- Checkpoint says: Last checked at 10:00 AM (previous day)
-- Function filters: Show only log entries after 10:00 AM
-- Result: New update entry is found
-- Sends notification: "Update successful (24.10.2025)"
-- Checkpoint updated: to today 10:00 AM
-
-Result: New update is notified (not a duplicate) ✅
-```
+| Run | Log contains | Checkpoint before | Telegram message | Checkpoint after |
+|---|---|---|---|---|
+| 23.10.2025 10:00 | Update at 05:00 | None | `UPDATE OK` | 23.10.2025 10:00:00 |
+| 23.10.2025 11:00 | The same update | 23.10.2025 10:00:00 | `NO UPDATE` | 23.10.2025 11:00:00 |
+| 24.10.2025 10:00 | New update at 03:00 | 23.10.2025 11:00:00 | `UPDATE OK` | 24.10.2025 10:00:00 |
 
 ### Configuration
 
@@ -1943,7 +1398,7 @@ The checkpoint file is simple text containing a single timestamp:
 ```
 
 - Format: `dd.MM.yyyy HH:mm:ss`
-- Updated after each successful notification
+- Updated on every completed check, just before the Telegram message is sent
 - Created automatically on first run
 - Can be manually deleted to force reprocessing of old updates
 
@@ -1951,17 +1406,17 @@ The checkpoint file is simple text containing a single timestamp:
 
 ## Configuration Validation Reference
 
-All configuration parameters are validated before processing. This table shows all validation rules and recovery strategies.
+The main configuration parameters are validated before processing. This table shows the rules and recovery strategies.
 
 | Parameter | Rule | Recovery |
 |-----------|------|----------|
-| **ServerName** | Non-empty, max 255 chars, alphanumeric/dash/space only | Edit config file, ensure valid hostname |
+| **ServerName** | Non-empty, max 255 chars, letters, digits, underscore, dash and space only | Edit config file, ensure valid hostname |
 | **MedocLogsPath** | Directory must exist and be readable | Verify M.E.Doc is installed, check path permissions |
-| **BotToken** | Non-empty, minimum 20 characters | Regenerate token from BotFather, check formatting |
-| **ChatId** | Numeric (integer, positive or negative) | Get chat ID from `/getids` or use `@username` |
-| **EncodingCodePage** | Valid Windows codepage (e.g., 1251, 65001) | Use default 1251 (Windows-1251), or valid codepage number |
+| **BotToken** | `<up to 10 digits>:<35 or more letters, digits, _ or ->` | Regenerate token from BotFather, check formatting |
+| **ChatId** | Numeric (integer, positive or negative) | Get the numeric chat ID (see SECURITY.md); `@username` is not accepted |
+| **EncodingCodePage** | 1251, 65001 or 1200 | Other values give a warning, and 1251 is used |
 | **LastRunFile** | Parent directory created if missing | Check disk space, verify permissions on parent directory |
-| **EventLogSource** | Valid, max 123 chars (optional, has default) | Use default "M.E.Doc Update Check" or custom name |
+| **EventLogSource** | Not validated (optional, has default) | Use default "M.E.Doc Update Check" or custom name |
 
 ### Event Log Entry IDs for Validation Failures
 
@@ -1972,7 +1427,7 @@ When a validation error occurs, the function logs a specific Event ID:
 | Missing config key | 1100 | Error | Add missing key to config |
 | Invalid config value | 1101 | Error | Fix the value (see validation table above) |
 | Invalid EncodingCodePage | 1101 | Warning | Falls back to default 1251 automatically |
-| Logs directory missing | 1202 | Error | Install M.E.Doc or verify path |
+| Logs directory missing | 1101 | Error | Install M.E.Doc or verify path |
 | Checkpoint dir creation failed | 1203 | Error | Check disk permissions and free space |
 
 ### Testing Configuration Validation
@@ -1987,11 +1442,11 @@ Import-Module "./lib/MedocUpdateCheck.psm1" -Force
 $testConfig = @{
     ServerName    = "TEST-SERVER"
     MedocLogsPath = "C:\M.E.Doc\logs"
-    BotToken      = "123456:ABCDEFGHIJKLMNOPQRSTUVWxyz"
+    BotToken      = "123456789:ABCDEFGHijklmnopqrstuvwxyz123456789"
     ChatId        = "12345"
 }
 
-# Try running (will fail at Telegram step, but validates config first)
+# MedocLogsPath must exist. The run contacts Telegram and fails there with this fake token (Event ID 1401)
 Invoke-MedocUpdateCheck -Config $testConfig
 
 # If you see "Missing required config key" or similar, fix the config
@@ -2001,252 +1456,46 @@ Invoke-MedocUpdateCheck -Config $testConfig
 
 ## Test Scenarios: Real-World Workflows
 
-This section describes four realistic test scenarios and expected behavior for each.
+Expected behavior in common situations:
 
-### Scenario 1: First Run - Initial Detection
-
-**Setup:** Server has M.E.Doc with logs, no checkpoint file exists
-
-**Steps:**
-
-1. Run update check for first time
-2. Function reads M.E.Doc logs
-3. Finds completed update from this morning
-4. Detects both required markers (version confirmation and completion)
-5. Sends Telegram notification
-6. Creates checkpoint file
-
-**Expected Result:**
-
-- Notification received with update details ✅
-- Checkpoint file created ✅
-- Event Log: Success (ID 1000) ✅
-
-**What Gets Logged:**
-
-```text
-Event ID: 1000 (Success)
-Level: Information
-Message: "Update check completed successfully. Update confirmed: 11.02.185 → 11.02.186"
-```
-
-### Scenario 2: Normal Operation - Subsequent Check (No New Updates)
-
-**Setup:** Server has checkpoint from previous day, no new updates today
-
-**Steps:**
-
-1. Run update check (second or later time)
-2. Function loads checkpoint (knows about yesterday's update)
-3. Reads logs, filters entries after checkpoint time
-4. No new updates found (all are older than checkpoint)
-5. Sends "no update" notification (or skips if configured)
-6. Updates checkpoint timestamp
-
-**Expected Result:**
-
-- No error (normal operation) ✅
-- Event Log: NoUpdate (ID 1001) ✅
-- Checkpoint time advanced ✅
-
-**What Gets Logged:**
-
-```text
-Event ID: 1001 (NoUpdate)
-Level: Information
-Message: "No update detected since last check at 28.10.2025 22:33:26"
-```
-
-### Scenario 3: Update Failed - Missing Success Flag
-
-**Setup:** Server has update log (either `update_*.log` or `update=PID_*.log`) but validation failed
-
-**Steps:**
-
-1. Run update check
-2. Function finds update entry in Planner.log
-3. Finds corresponding update log via `Find-UpdateLogFile`
-   (checks `update_YYYY-MM-DD.log` classic format first,
-   falls back to `update=PID_YYYY-MM-DD.log` new format)
-4. Checks for 2 critical markers:
-   - ✅ Marker V found: Version confirmation present
-   - ✅ Marker C found: Completion marker present
-5. Marks update as SUCCESS or FAILED based on marker presence
-6. Sends appropriate notification
-7. Logs with outcome Event ID
-
-**Expected Result:**
-
-- Notification received with appropriate status (SUCCESS, FAILED, or NO UPDATE) ✅
-- Correct outcome classification ✅
-- Event Log: Correct ErrorId based on marker status ✅
-
-**What Gets Logged:**
-
-```text
-Event ID: 1000 (Success) or 1302 (Failed) or 1001 (NoUpdate)
-Level: Information or Error
-Message: Describing the outcome and reason
-```
-
-### Scenario 4: Checkpoint Directory Creation Fails
-
-**Setup:** Checkpoint directory on read-only volume or permission denied
-
-**Steps:**
-
-1. Run update check
-2. Function attempts to create checkpoint directory
-3. Permission denied (no write access)
-4. Function logs error to Event Log
-5. Function continues (graceful degradation)
-6. Processes update detection
-7. If update found, notification sent
-8. Checkpoint file not saved (but update still processed)
-
-**Expected Result:**
-
-- Update check still completes ✅
-- Notification sent (if update found) ✅
-- Event Log: CheckpointDirCreationFailed (ID 1203) ✅
-- Next run may duplicate notification (checkpoint not saved) ⚠️
-
-**What Gets Logged:**
-
-```text
-Event ID: 1203 (CheckpointDirCreationFailed)
-Level: Error
-Message: "Failed to create checkpoint directory: Access to the path 'C:\ProgramData\...' is denied."
-```
-
-### Scenario 5: Missing M.E.Doc Logs Directory
-
-**Setup:** M.E.Doc not installed or path misconfigured
-
-**Steps:**
-
-1. Run update check
-2. Function validates MedocLogsPath exists
-3. Path not found
-4. Logs error and returns $false
-5. No Telegram notification sent (validation failed)
-
-**Expected Result:**
-
-- Function returns $false ✅
-- Event Log: LogsDirectoryMissing (ID 1202) ✅
-- No notification sent (config issue, not update issue) ✅
-
-**What Gets Logged:**
-
-```text
-Event ID: 1202 (LogsDirectoryMissing)
-Level: Error
-Message: "M.E.Doc logs directory not found: C:\M.E.Doc\logs"
-```
+| Situation | Telegram message | Event ID | Exit code |
+|---|---|---|---|
+| First run, both markers found | `UPDATE OK` | 1000 | 0 |
+| No new update since the checkpoint | `NO UPDATE` | 1001 | 0 |
+| Update found, a marker is missing | `UPDATE FAILED` with the reason | 1302 | 2 |
+| Update found, no update log | `UPDATE FAILED` with the reason | 1201 | 2 |
+| Logs folder does not exist | None | 1101 | 1 |
+| Logs folder has no Planner log | None | 1200 | 1 |
+| Checkpoint folder cannot be created | None: the run stops before the check | 1203 | 1 |
+| Telegram is unreachable or rejects the request | None | 1401 | 1 |
 
 ---
 
 ## Warning vs Error Event Log Entries
 
-The function distinguishes between warnings (non-critical) and errors (critical failures). Understanding this difference helps with monitoring and troubleshooting.
+- **Error (Level 2):** the check failed, or the update failed. Needs attention.
+- **Warning (Level 3):** an unsupported `EncodingCodePage` (Event ID 1101). The run continues with 1251.
+- **Information (Level 4):** Event IDs 1000 and 1001. No action needed.
 
-### Error Events (Level: Error)
+For the meaning of each Event ID, see [SECURITY.md - Event ID Reference](SECURITY.md#event-id-reference).
 
-**Characteristics:**
-
-- Indicate validation failures or runtime problems
-- Function returns $false (operation failed)
-- Notification NOT sent (or sent with failure status)
-- Require attention and remediation
-
-**Common Error Event IDs:**
-
-| ID | Name | Cause | Action |
-|----|------|-------|--------|
-| 1100 | ConfigMissingKey | Config file missing required key | Add key to config.ps1 |
-| 1101 | ConfigInvalidValue | Invalid config parameter | Fix the value |
-| 1202 | LogsDirectoryMissing | M.E.Doc path not found | Verify installation path |
-| 1203 | CheckpointDirCreationFailed | Can't write checkpoint | Check disk permissions |
-| 1302 | Failed | Missing required markers | Check update logs (`update_*.log` or `update=PID_*.log`) for V and C markers |
-| 1400 | TelegramAPIError | Telegram API rejected message | Check bot token, chat ID |
-| 1401 | TelegramSendError | Network error sending message | Check internet connection |
-
-**Example Error in Event Log:**
-
-```text
-Event ID: 1202
-Level: Error
-Message: "M.E.Doc logs directory not found: C:\Invalid\Path"
-Source: M.E.Doc Update Check
-Time: 28.10.2025 22:33:26
-
-→ Action: Update config.MedocLogsPath to correct location
-```
-
-### Warning Events (Level: Warning)
-
-**Characteristics:**
-
-- Indicate potential issues that don't stop processing
-- Function may still return $true (operation mostly succeeded)
-- Non-critical (application continues)
-- Informational - for awareness, not urgent action
-
-**Common Warning Event IDs:**
-
-| ID | Name | Cause | Action |
-|----|------|-------|--------|
-| 1101 | ConfigInvalidValue (Warning) | Invalid EncodingCodePage | Falls back to 1251 automatically |
-
-**Example Warning in Event Log:**
-
-```text
-Event ID: 1101
-Level: Warning
-Message: "EncodingCodePage 9999 may be invalid. Using default 1251 instead."
-Source: M.E.Doc Update Check
-Time: 28.10.2025 22:33:26
-
-→ Action: Optional - verify EncodingCodePage is correct (will work with default)
-```
-
-### Informational Events (Level: Information)
-
-**Characteristics:**
-
-- Indicate successful operations
-- Normal operational events
-- No action required
-
-**Common Informational Event IDs:**
-
-| ID | Name | Example |
-|----|------|---------|
-| 1000 | Success | "Update check completed successfully..." |
-| 1001 | NoUpdate | "No update detected since last check" |
-
-### Monitoring Recommendations
-
-**For Critical Alerts (Errors only):**
+**Show errors only:**
 
 ```powershell
-# Monitor Event Log for critical failures
 Get-WinEvent -FilterHashtable @{
     LogName      = "Application"
     ProviderName = "M.E.Doc Update Check"
-    Level        = 2  # 2 = Error only
-} | Where-Object { $_.EventId -in 1100, 1202, 1302, 1400 }
+    Level        = 2  # Error
+}
 ```
 
-**For Operational Tracking (All levels):**
+**Show all events:**
 
 ```powershell
-# Track all M.E.Doc Update Check events
 Get-WinEvent -FilterHashtable @{
     LogName      = "Application"
     ProviderName = "M.E.Doc Update Check"
-} | Format-Table TimeCreated, Level, EventId, Message
+} | Format-Table TimeCreated, LevelDisplayName, Id, Message
 ```
 
 ---

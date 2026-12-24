@@ -73,7 +73,7 @@ The system validates update success by checking for **2 critical markers** in th
 
 - ✅ **SUCCESS:** Both markers V AND C present
 - ❌ **FAILED:** Either marker V OR C missing (operation detected but incomplete)
-- ℹ️ **NO UPDATE:** Planner.log contains no update trigger (no operation to evaluate)
+- ℹ️ **NO UPDATE:** The Planner logs contain no update trigger (no operation to evaluate)
 
 ---
 
@@ -122,7 +122,7 @@ The system validates update success by checking for **2 critical markers** in th
 
 **Outcome:** FAILED (ErrorId=1302)
 
-- OperationFound: true (because completion marker present)
+- OperationFound: true (because the start marker is present)
 - Success: false
 
 **Use case:** Validate detection of incomplete updates where operation completed but version was not confirmed (indicates version mismatch or failed validation)
@@ -130,7 +130,7 @@ The system validates update success by checking for **2 critical markers** in th
 **Test Coverage:**
 
 - Detects missing version marker
-- Still recognizes operation block (completion marker present)
+- Still recognizes operation block (start marker present)
 - Formats failure message with reason text
 - Extracts version from Planner.log (independent of marker presence)
 
@@ -147,7 +147,7 @@ The system validates update success by checking for **2 critical markers** in th
 
 **Markers Present:**
 
-- **Marker V (Version):** May or may not be present
+- **Marker V (Version):** `Версія програми - 186` ✓
 - **Marker C (Completion):** MISSING ✗
 
 **Outcome:** FAILED (ErrorId=1302)
@@ -181,7 +181,7 @@ process started but did not finish (suspicious: update triggered but logs incomp
 **Outcome:** NO UPDATE (ErrorId=1001)
 
 - Status: "NoUpdate"
-- Success: false (not a failure, just no activity)
+- No `Success` key (only Status, ErrorId, Message)
 
 **Use case:** Validate distinction between "no update activity" and "update failed".
 This is informational (not an error) and formats differently in Telegram messages
@@ -309,7 +309,7 @@ Must distinguish `операція "Оновлення"` from
 
 ### Test Coverage Summary
 
-**9 scenarios tested:**
+**Scenarios:**
 
 1. ✅ **Success** - Both markers present, classic format (V✓ C✓)
 2. ❌ **Failed - Missing Version** - Completion without version confirmation (V✗ C✓)
@@ -320,13 +320,15 @@ Must distinguish `операція "Оновлення"` from
 7. ✅ **Success - Transitional** - Classic file has extraction only, new format has upgrade
 8. ✅ **Success - Multiple Files** - Correct phase selected among multiple new-format files
 9. ✅ **Success - Multi-File Planner** - Newest trigger taken from `Planner=PID` files, not the old `Planner.log`
+10. ❌ **Failed - Trailing Incomplete** (`failure-trailing-incomplete/`) - A completed update (185 → 186) is followed by one that
+    never finishes (186 → 187): FAILED (1302). The older success is not reported
 
 **Comprehensive outcomes validated:**
 
 - SUCCESS: 1000
 - FAILED: 1302 (marker failure), 1201 (missing update log)
 - NO UPDATE: 1001
-- ENCODING ERROR: 1204 (tested via direct unit tests, not file-based scenarios)
+- UNREADABLE LOG: 1204 (tested via direct unit tests, not file-based scenarios)
 
 ---
 
@@ -335,11 +337,10 @@ Must distinguish `операція "Оновлення"` from
 The system uses a **backward search** strategy to find the most recent update operation:
 
 1. **Start at end of update log** (classic `update_*.log` or new `update=*_*.log`)
-2. **Search backward** for completion marker: `Завершення роботи, операція "Оновлення"`
-3. **If found:** Record end position
-4. **Search backward** from that position for start marker: `Початок роботи, операція "Оновлення"`
-5. **If found:** Extract operation block between start and end
-6. **If NOT found:** Return FAILED (operation incomplete/aborted)
+2. **Search backward** for the last start marker: `Початок роботи, операція "Оновлення"`
+3. **Search forward** from it for the completion marker: `Завершення роботи, операція "Оновлення"`
+4. **If found:** The operation block is the text between them
+5. **If NOT found:** Return FAILED (operation incomplete/aborted)
 
 This strategy ensures:
 
@@ -524,4 +525,4 @@ $content = @"
 - [TESTING.md](../../TESTING.md) - Comprehensive testing guide including 2-marker system
 - [AGENTS.md](../../AGENTS.md) - 2-marker system explanation for AI agents
 - [docs/analysis/implementation-plan-phase1.md](../../docs/analysis/implementation-plan-phase1.md) - Phase 1 refactoring details
-- [tests/MedocUpdateCheck.Tests.ps1](../MedocUpdateCheck.Tests.ps1) - Test cases using this data (164 tests, including marker validation)
+- [tests/MedocUpdateCheck.Tests.ps1](../MedocUpdateCheck.Tests.ps1) - Test cases using this data
