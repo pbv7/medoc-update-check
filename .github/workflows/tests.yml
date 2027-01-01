@@ -21,9 +21,8 @@ jobs:
     - name: Install Pester and PSScriptAnalyzer
       shell: pwsh
       run: |
-        if (-not (Get-Module -ListAvailable -Name Pester)) {
-          Install-Module Pester -Force -SkipPublisherCheck -Scope CurrentUser
-        }
+        # A fixed version: the runner comes with Pester 5, and Pester 6 handles calls without a matching mock differently
+        Install-Module Pester -RequiredVersion 6.3.0 -Force -SkipPublisherCheck -Scope CurrentUser
         if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) {
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
         }
@@ -104,7 +103,7 @@ jobs:
 
         # --- 6. Run tests ---
         # Note: Utils intentionally excluded from coverage metrics (see TESTING.md#why-utils-have-0-coverage)
-        # Pester 5.7.1 doesn't support CodeCoverage.Exclude, so we specify only testable paths above
+        # Pester has no setting to exclude paths from coverage, so we specify only testable paths above
         $results = Invoke-Pester -Configuration $config
         exit $results.FailedCount
 

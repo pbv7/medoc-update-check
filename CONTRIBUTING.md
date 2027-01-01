@@ -32,7 +32,7 @@ quality, consistency, and reliability.
 **Development & Testing**: Development mainly on macOS and Linux; CI runs the tests on Windows
 **Architecture**: Self-contained per-server deployment with modular design
 **Language**: PowerShell 7+ (modern, actively maintained by Microsoft)
-**Testing**: Pester 5.0+ (runs on PowerShell 7+)
+**Testing**: Pester 6 (GitHub Actions uses the version set in `.github/workflows/tests.yml`)
 
 ### Platform Support Note
 

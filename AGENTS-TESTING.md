@@ -216,10 +216,13 @@ The `.github/workflows/tests.yml` handles all setup automatically:
 
 ```powershell
 # These run in clean Windows sandbox - no local system pollution
-# Tests run on PowerShell 7 (latest). Modules are installed only if missing
-Install-Module Pester -Force -SkipPublisherCheck
+# Tests run on the PowerShell 7 of the runner. Pester has a fixed version, PSScriptAnalyzer is installed only if missing
+Install-Module Pester -RequiredVersion <version> -Force -SkipPublisherCheck
 Install-Module PSScriptAnalyzer -Force
 ```
+
+Local tests should use the same major version of Pester as the workflow (ask the user before you install it). Pester 5 and 6 handle a
+call without a matching mock differently, so a test can pass with one version and fail with the other.
 
 **Environment:** Clean Windows runner with PowerShell 7+, discarded after workflow completion.
 

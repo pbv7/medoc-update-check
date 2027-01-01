@@ -55,14 +55,15 @@ $ErrorActionPreference = "Stop"
 
 # Verify Pester is installed
 Write-Host "Checking for Pester module..." -ForegroundColor Cyan
-$pesterModule = Get-Module Pester -ListAvailable
+# Several versions can be installed, so load one and show exactly that version
+$pesterModule = Import-Module Pester -PassThru -ErrorAction SilentlyContinue
 if (-not $pesterModule) {
     Write-Host "ERROR: Pester module not found. Install with:" -ForegroundColor Red
     Write-Host "  Install-Module Pester -Force" -ForegroundColor Yellow
     exit 1
 }
 
-Write-Host "✓ Pester version $($pesterModule.Version) found" -ForegroundColor Green
+Write-Host "✓ Using Pester version $($pesterModule.Version)" -ForegroundColor Green
 
 # Get test file paths
 $testFiles = @(
