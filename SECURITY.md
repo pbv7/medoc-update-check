@@ -846,6 +846,8 @@ configs/Config-*.ps1
 !configs/Config.template.ps1
 last_run_*.txt
 *.log
+*.cms
+*.pfx
 ```
 
 ---
