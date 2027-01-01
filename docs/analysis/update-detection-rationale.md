@@ -67,6 +67,7 @@ checkpoint. Both cases need no special handling: the newest operation is reporte
   at that record, because the operation can still finish within the same second.
 - As long as the version from the last trigger is not installed, the operation must confirm that version or a newer one. Otherwise it has
   failed, whoever started it, and the message names both versions from the trigger.
+- The trigger names both versions, so a nightly update to a new series (11.02.220 to 11.03.001) is recognized, although the last number drops.
 - After that, an operation was started by hand. It must confirm a version above the installed one, which is the version from the last
   successful operation before it. Otherwise it has failed, and its target version is unknown.
 - Only the newest operation is reported, because it decides which version is installed.

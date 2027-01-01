@@ -739,14 +739,20 @@ Describe "Error Handling and Edge Cases" {
 
         It "Should surface encoding errors for update log during discovery" {
             $logsDir = Join-Path $script:testDataDir "success-both-markers"
-            $updateLogPath = Join-Path $logsDir "update_2025-10-23.log"
 
-            Mock -ModuleName MedocUpdateCheck -CommandName Get-Content -ParameterFilter { $Path -eq $updateLogPath } -MockWith { throw "Encoding failed" }
+            # Pester 5 and 6 handle a call without a matching filter differently, so read the other files explicitly
+            Mock -ModuleName MedocUpdateCheck -CommandName Get-Content -MockWith {
+                Microsoft.PowerShell.Management\Get-Content -LiteralPath ($LiteralPath ?? $Path) -Encoding $Encoding
+            }
+            Mock -ModuleName MedocUpdateCheck -CommandName Get-Content -ParameterFilter {
+                ($LiteralPath ?? $Path) -like '*update_2025-10-23.log'
+            } -MockWith { throw "Encoding failed" }
 
             $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -ErrorAction SilentlyContinue
 
             $result.Status | Should -Be "Error"
             $result.ErrorId | Should -Be ([MedocEventId]::EncodingError)
+            $result.Message | Should -Match 'update_2025-10-23\.log'
         }
     }
 
@@ -3400,6 +3406,22 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
             $result.Status | Should -Be 'Failed'
             $result.FromVersion | Should -Be '11.02.220'
             $result.ToVersion | Should -Be '11.03.001'
+        }
+
+        It "Should compare versions across a new series when the first attempt stays on the old version and the next one ends on <Version>" -TestCases @(
+            @{ Version = '001'; Status = 'Success'; ToVersion = '11.03.001' }
+            @{ Version = '002'; Status = 'Success'; ToVersion = '002' }
+            @{ Version = '220'; Status = 'Failed'; ToVersion = '11.03.001' }
+        ) {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text 'Завантаження оновлення ezvit.11.02.220-11.03.001.upd')
+            Write-TestUpdateLog -Time $script:lastNight -Version '220'
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'Failed'
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(5) -Version $Version -ProcessId '10020'
+
+            $result = Invoke-TestCheck -Hours 27
+
+            $result.Status | Should -Be $Status
+            $result.ToVersion | Should -Be $ToVersion
         }
 
         It "Should name the nightly version when the attempt by hand after it fails too" {

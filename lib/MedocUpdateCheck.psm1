@@ -1043,11 +1043,18 @@ function Test-UpdateOperationSuccess {
         # As long as the version from the last trigger is not installed, the update must confirm it or a newer one
         $versionTrigger = $checkResults | Where-Object { $_.IsTrigger -and $_.Time -le $operation.End } | Select-Object -Last 1
         if ($versionTrigger) {
+            $null = $versionTrigger.Event -match $triggerPattern
+            $fromBuild = ([version]$matches['from']).Build
             $triggerBuild = $versionTrigger.ToVersion.Build
-            $isTriggerDone = $installed -and $installed.End -ge $versionTrigger.Time -and $installed.Build -ge $triggerBuild
-            # The old version can have the higher number: 11.02.220 → 11.03.001
-            $isNewerByHand = $operation.Build -gt $triggerBuild -and $versionTrigger.Event -notmatch "\.$($operation.Version)-"
-            if ($isTriggerDone -or $isNewerByHand) { $versionTrigger = $null }
+            # In a new series the old version has the higher number: 11.02.220 → 11.03.001
+            $isReached = { param($Build) $Build -ge $triggerBuild -and ($fromBuild -lt $triggerBuild -or $Build -lt $fromBuild) }
+
+            if ($installed -and $installed.End -ge $versionTrigger.Time -and (& $isReached $installed.Build)) {
+                $versionTrigger = $null
+            } elseif ($operation.Build -ne $triggerBuild -and (& $isReached $operation.Build)) {
+                $versionTrigger = $null
+                $newVersion = $operation.Version
+            }
         }
     } else {
         $updateLogDate = $trigger.Time.ToString('yyyy-MM-dd')
