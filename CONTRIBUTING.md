@@ -1034,8 +1034,8 @@ Before committing, verify:
 
 ### .gitignore Maintenance
 
-See [.gitignore](.gitignore) for the current patterns. They keep server configs, checkpoint files, logs (except
-`tests/test-data/`), `tools/dev/logs/`, backups and IDE files out of git.
+See [.gitignore](.gitignore) for the current patterns. They keep server configs, credentials and certificates
+(`*.cms`, `*.pfx`), checkpoint files, logs (except `tests/test-data/`), `tools/dev/logs/`, backups and IDE files out of git.
 
 When adding new files:
 
