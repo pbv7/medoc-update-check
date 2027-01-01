@@ -378,7 +378,7 @@ Before committing documentation changes, verify:
 ```powershell
 # 1. Event ID consistency check
 Write-Host "Checking Event ID consistency..."
-$eventIds = @(1000, 1001, 1100, 1101, 1200, 1201, 1202, 1203, 1204,
+$eventIds = @(1000, 1001, 1100, 1101, 1200, 1201, 1202, 1203, 1204, 1205,
               1302, 1400, 1401, 1500, 1900)
 foreach ($id in $eventIds) {
     $readmeMatches = (Get-Content README.md | Select-String $id `

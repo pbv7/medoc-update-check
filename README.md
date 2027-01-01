@@ -228,6 +228,7 @@ Each server config is created by copying `configs/Config.template.ps1` and custo
 |---------|---------|-------------|
 | `LastRunFile` | Auto-generated | Checkpoint file path for tracking processed updates (prevents duplicate notifications). If not provided, auto-generated in `$env:ProgramData\MedocUpdateCheck\checkpoints\last_run_SANITIZED_SERVERNAME.txt` |
 | `EncodingCodePage` | 1251 | Log file encoding (1251=Windows-1251, 65001=UTF-8) |
+| `MaxUpdateCheckAgeHours` | 25 | How old the newest M.E.Doc update check result in the logs may be. Increase it only if M.E.Doc on this server checks for updates less than once a day |
 | `EventLogSource` | "M.E.Doc Update Check" | Windows Event Log source name |
 
 ### LastRunFile Auto-Generation
@@ -308,7 +309,7 @@ For complete Event ID reference with troubleshooting steps, see [SECURITY.md - E
 
 - **1000-1099** - Normal flow (success, no update)
 - **1100-1199** - Configuration errors (missing keys, invalid values)
-- **1200-1299** - Environment/filesystem errors (missing logs, directory issues)
+- **1200-1299** - Environment/filesystem errors (missing or unknown logs, directory issues)
 - **1300-1399** - Update validation failures (missing markers)
 - **1400-1499** - Notification errors (Telegram API, send failures)
 - **1500-1599** - Checkpoint/state persistence errors
@@ -332,14 +333,16 @@ robocopy "C:\Source\MedocUpdateCheck" "\\YOUR_SERVER_NAME\C$\Script\MedocUpdateC
 **Set a unique `$serverName` in each config.** The checkpoint file is named after it, so configs with the same name share one
 checkpoint and updates are missed.
 
-Then create one Task Scheduler task per config, each with its own `-TaskName`:
+Then create one Task Scheduler task per config, each with its own `-TaskName`. Choose a time at least two hours after M.E.Doc's own
+nightly update check. An earlier run can report an update as failed because it is still in progress, and can notice a missed M.E.Doc
+check only a day later:
 
 ```powershell
-# Task 1: Main Office at 05:10
-.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-MainOffice.ps1" -TaskName "M.E.Doc Check - MainOffice" -ScheduleTime "05:10"
+# Task 1: Main Office at 08:00
+.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-MainOffice.ps1" -TaskName "M.E.Doc Check - MainOffice" -ScheduleTime "08:00"
 
-# Task 2: Warehouse at 05:15
-.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-Warehouse.ps1" -TaskName "M.E.Doc Check - Warehouse" -ScheduleTime "05:15"
+# Task 2: Warehouse at 08:05
+.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-Warehouse.ps1" -TaskName "M.E.Doc Check - Warehouse" -ScheduleTime "08:05"
 ```
 
 ### Each Server on Its Own Computer
@@ -395,6 +398,23 @@ Keep `-Scope Process`: without it, the command changes the policy for the whole 
 
   ```bash
   curl https://api.telegram.org/bot{YOUR_BOT_TOKEN}/sendMessage -d chat_id={YOUR_CHAT_ID} -d text="test"
+  ```
+
+### "CHECK NOT RELIABLE" Message
+
+Read the reason in the message first. See [Example Telegram Messages](#example-telegram-messages) for what it means. Then:
+
+- Event ID 1101 or 1200: check that `MedocLogsPath` exists and holds the Planner logs
+- Event ID 1204: check that SYSTEM can read the log files
+- Event ID 1205 once: M.E.Doc missed its nightly update check. Check its Planner
+- Event ID 1205 every day: open the newest log in `MedocLogsPath` and compare its name and lines with
+  [Log File Requirements](#log-file-requirements). If M.E.Doc checks for updates less than once a day on this server, increase
+  `MaxUpdateCheckAgeHours`
+- "Unknown update record" in the reason: check the M.E.Doc version by hand. If everything is fine, set the checkpoint to the
+  current time. The script then ignores this record:
+
+  ```powershell
+  Get-Date -Format 'dd.MM.yyyy HH:mm:ss' | Set-Content "$env:ProgramData\MedocUpdateCheck\checkpoints\last_run_<ServerName>.txt"
   ```
 
 ### Wrong Update Status Reported
@@ -455,7 +475,7 @@ Legacy format, 4-digit year (DD.MM.YYYY):
 
 ```text
 dd.MM.yyyy H:mm:ss Event Text
-25.09.2025 5:00:00 Нові оновлення відсутні
+24.09.2025 5:00:00 Нові оновлення відсутні
 25.09.2025 5:00:00 Завантаження оновлення ezvit.11.02.183-11.02.184.upd
 25.09.2025 5:07:12 Операція виконана успішно
 ```
@@ -469,6 +489,10 @@ dd.MM.yy HH:mm:ss.mmm XXXXXXXX LEVEL Planner Event Text
 ```
 
 A file stays open past midnight, so it can also hold lines from the day after the date in its name.
+
+M.E.Doc checks for updates once a day and logs the result: a downloaded `.upd` package, or `Нові оновлення відсутні` ("no new
+updates"). The script reports `NO UPDATE` only if it finds such a result that is fresh enough. Otherwise it reports
+`CHECK NOT RELIABLE`, because a new log name, format, encoding or text would otherwise look like a quiet day.
 
 #### Update Execution Log
 
@@ -542,6 +566,34 @@ Windows Event Log receives additional details with marker status for automated a
 Checked: 28.10.2025 12:33:45
 ```
 
+### ⚠️ Check Not Reliable
+
+```text
+⚠️ CHECK NOT RELIABLE | MY-MEDOC-SERVER
+Reason: No M.E.Doc update check result in the Planner logs for the last 25 hours (last one: 27.10.2025 05:00:02). M.E.Doc did not finish its update check, or its logs changed.
+Checked: 28.10.2025 12:33:45
+```
+
+The script cannot say whether M.E.Doc was updated. Typical reasons:
+
+- M.E.Doc did not check for updates, or its check failed: open M.E.Doc and check the version and the Planner
+- M.E.Doc changed its log names or format: the script needs an update. The message names new files that look like Planner logs
+- The logs folder is missing or cannot be read
+
+The message repeats until M.E.Doc logs a result that the script understands. Until then the checkpoint does not move, so updates from
+this period are still found if the script is fixed first.
+
+If M.E.Doc logs a normal result again by itself, the next message names the unclear period once in an extra `⚠️` line. Check the
+M.E.Doc version by hand then, because the script does not look at this period again:
+
+```text
+ℹ️ NO UPDATE | MY-MEDOC-SERVER
+⚠️ No M.E.Doc update check result between 26.10.2025 05:00 and 28.10.2025 05:00. Check the M.E.Doc version by hand.
+Checked: 28.10.2025 12:33:45
+```
+
+`UPDATE OK` and `UPDATE FAILED` get the same line if log records after the update are missing or unclear.
+
 ## Module Functions
 
 The M.E.Doc Update Check module exports these functions for use in custom scripts:
@@ -555,16 +607,20 @@ Returns status object with fields:
 - `Status`: "Success", "Failed", "NoUpdate", or "Error"
 - `ErrorId`: MedocEventId enum value (1000-1900+) for categorizing the result
 - For **Success/Failed**: Includes version info, timestamps, marker detection results, and reason text
-- For **NoUpdate**: Minimal (Status + ErrorId + message)
+- For **NoUpdate**: Status + ErrorId + message
+- For **Success/Failed/NoUpdate**: `CheckpointTime`, the `-SinceTime` value for the next check, and `Warning` if some log records are
+  missing or unclear
 - For **Error**: Status + ErrorId + error Message
 
-Supports checkpoint filtering (`-SinceTime` parameter) to avoid processing same updates twice.
+Supports checkpoint filtering (`-SinceTime` parameter) to avoid processing same updates twice. `-CheckTime` sets the time to
+compare the logs with (default: now), which is needed for old logs.
 
 **`Invoke-MedocUpdateCheck`** - Main orchestration function
 
 - Calls Test-UpdateOperationSuccess to get update status
 - Formats messages for Telegram and Event Log based on status
 - Sends the Telegram notification (up to 4 attempts if Telegram cannot be reached), then saves the checkpoint
+- If the check fails, sends `CHECK NOT RELIABLE` with the reason and keeps the checkpoint
 - Writes to Windows Event Log with appropriate EventId (using MedocEventId enum)
 - Returns an object with `Outcome` ("Success", "NoUpdate", "UpdateFailed" or "Error"), `EventId`, `NotificationSent` and `UpdateResult`
 
@@ -577,6 +633,8 @@ Returns based on status:
 - **Success**: `✅ UPDATE OK | ServerName\nVersion: X → Y\nStarted: time\nCompleted: time\nDuration: X min Y sec\nChecked: time`
 - **NoUpdate**: `ℹ️ NO UPDATE | ServerName\nChecked: time` (informational, not an error)
 - **Failed**: `❌ UPDATE FAILED | ServerName\nVersion: X → Y\nStarted: time\nFailed at: time\nReason: [reason]\nChecked: time`
+- **Error**, an unknown status or `$null`: `⚠️ CHECK NOT RELIABLE | ServerName\nReason: [reason]\nChecked: time`
+- If the result has a `Warning`: an extra line `⚠️ [warning]` before `Checked`
 
 **`Format-UpdateEventLogMessage`** - Creates Event Log entry text based on status
 
@@ -586,8 +644,10 @@ Returns key=value format based on status:
 - **NoUpdate**: `Server=X | Status=NO_UPDATE | CheckTime=time`
 - **Failed**: `Server=X | Status=UPDATE_FAILED | FromVersion=X | ToVersion=Y | UpdateStarted=time | MarkerV=... |
   MarkerC=... | OpFound=... | Reason=[reason] | CheckTime=time`
+- **Error**, an unknown status or `$null`: `Server=X | Status=CHECK_NOT_RELIABLE | Reason=[reason] | CheckTime=time`
+- If the result has a `Warning`: an extra field `Warning=[warning]` before `CheckTime`
 
-Errors are logged as plain text and are not sent to Telegram.
+Errors in the server name or the Telegram settings are logged as plain text and cannot be sent to Telegram.
 
 ### Utility Functions
 
@@ -614,8 +674,8 @@ All Event Log entries use standardized EventIDs for monitoring and troubleshooti
 |---|---|---|
 | **1000** | ✅ Info | Update completed successfully |
 | **1001** | ℹ️ Info | No update detected (normal) |
-| **1100-1101** | ❌ Error | Configuration errors (1101 is a warning for an unsupported `EncodingCodePage`) |
-| **1200-1204** | ❌ Error | Filesystem/environment errors |
+| **1100-1101** | ❌ Error | Configuration errors (1101 is a warning for an invalid `EncodingCodePage` or `MaxUpdateCheckAgeHours`) |
+| **1200-1205** | ❌ Error | Filesystem/environment errors, including logs that are not understood (1205) |
 | **1302** | ❌ Error | Update validation failures |
 | **1400-1401** | ❌ Error | Telegram/notification errors |
 | **1500** | ❌ Error | Checkpoint write failed |
@@ -683,8 +743,11 @@ Common terms used throughout this project and documentation:
 
 - **Event Log Message** - Structured key=value format message written to Windows Event Log (machine-readable, for compliance)
 
-- **Checkpoint / Checkpoint File** - Stores timestamp of the last check whose Telegram message was
-  sent, to prevent duplicate Telegram notifications
+- **Update Check Result** - Line in the Planner log that M.E.Doc writes after its own nightly check for updates: a downloaded
+  package or "no new updates". The script needs a fresh one to report `NO UPDATE`
+
+- **Checkpoint / Checkpoint File** - Stores the time up to which the M.E.Doc logs were checked and reported to Telegram, to
+  prevent duplicate notifications and missed updates
 
 - **Config File** - Server-specific configuration file (Config-ComputerName.ps1) containing
   server name and log path; Telegram credentials are loaded from the encrypted file

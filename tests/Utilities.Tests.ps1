@@ -787,6 +787,20 @@ Describe "ConfigValidation.psm1 - Shared Validation Functions" {
         }
     }
 
+    Context "Test-MaxUpdateCheckAge validation" {
+        It "Should accept <Value>" -TestCases @(@{ Value = 1 }, @{ Value = 25 }, @{ Value = "48" }, @{ Value = 720 }) {
+            $result = Test-MaxUpdateCheckAge -MaxUpdateCheckAgeHours $Value
+            $result.Valid | Should -Be $true
+            $result.IsWarning | Should -Not -Be $true
+        }
+
+        It "Should give the default for <Value>" -TestCases @(@{ Value = 0 }, @{ Value = -1 }, @{ Value = 721 }, @{ Value = "abc" }, @{ Value = $null }) {
+            $result = Test-MaxUpdateCheckAge -MaxUpdateCheckAgeHours $Value
+            $result.IsWarning | Should -Be $true
+            $result.DefaultValue | Should -Be 25
+        }
+    }
+
     Context "Test-MedocLogsPath validation" {
         It "Should accept valid existing directory" {
             $testDir = Get-Item -Path $script:projectRoot

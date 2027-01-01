@@ -200,7 +200,7 @@ Add, Disable, Enable, Save, Show, Stop, Start, Suspend, Restart, Resume.
 - Eliminates code duplication across validation logic
 - Provides consistent validation across both code paths
 - Functions: `Test-ServerName`, `Test-MedocLogsPath`, `Test-BotToken`, `Test-ChatId`,
-  `Test-EncodingCodePage`, `Test-CheckpointPath`
+  `Test-EncodingCodePage`, `Test-MaxUpdateCheckAge`, `Test-CheckpointPath`
 - Each function returns standardized result object with `Valid`, `ErrorMessage`, optional
   `IsWarning` and `DefaultValue` properties
 
@@ -301,18 +301,13 @@ international audiences and requires universal code clarity.
 **Block Comments** (explain complex sections):
 
 ```powershell
-# Phase 1: Search from end to find latest update operation
-# We search backwards for efficiency since we only need the most recent
-# When checkpoint (SinceTime) is provided, exit early when first strictly older record found
-# (all remaining records will also be older due to chronological ordering)
-for ($i = $lines.Count - 1; $i -ge 0; $i--) {
-    # Process line
-
-    # Checkpoint optimization: break only when a record is strictly older than the checkpoint
-    # Records with timestamp equal to checkpoint are still processed (may contain updates at same second)
-    if ($SinceTime -and $timestamp -lt $SinceTime) {
-        break  # Exit loop - all remaining records are definitely older
+# Follow the check results up to the newest one. Nights without a result in between are named in
+# the message. The checkpoint is saved only after that message is delivered
+foreach ($checkResult in $checkResults) {
+    if (($checkResult.Time - $understoodUntil).TotalHours -gt 1.5 * $MaxUpdateCheckAgeHours) {
+        # Remember the gap for the message
     }
+    $understoodUntil = $checkResult.Time
 }
 ```
 
@@ -330,7 +325,7 @@ if (-not (Test-Path $Config.MedocLogsPath)) {
     # Handle error
 }
 
-# Get last run time from checkpoint file
+# Read the checkpoint: the logs were already checked up to this time
 if (Test-Path $Config.LastRunFile) {
     # Load checkpoint
 }
@@ -431,8 +426,8 @@ $configFileName = "Config-$env:COMPUTERNAME.ps1"
 
 ## Timestamp Parsing: Different Regex for Different Log Files
 
-M.E.Doc logs use **different timestamp formats**. A pattern that misses a format does not raise an
-error: the update is silently reported as NO UPDATE.
+M.E.Doc logs use **different timestamp formats**. A pattern that misses a format
+finds no fresh M.E.Doc check result, or an update line without a readable time. Both give Event ID 1205.
 
 ### Why Different Formats?
 

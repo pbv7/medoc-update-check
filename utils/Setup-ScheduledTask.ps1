@@ -24,6 +24,7 @@
 
 .PARAMETER ScheduleTime
     Time to run daily in format HH:MM (default: 08:00)
+    Choose a time at least two hours after M.E.Doc's own nightly update check
 
 .EXAMPLE
     .\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-MyServer.ps1"
@@ -119,7 +120,7 @@ Write-Host "✓ Server configuration file found: $ConfigPath"
 
 # Validate time format
 if ($ScheduleTime -notmatch '^\d{2}:\d{2}$') {
-    Write-Error "ERROR: Invalid time format. Use HH:MM (e.g., 05:10)"
+    Write-Error "ERROR: Invalid time format. Use HH:MM (e.g., 08:00)"
     exit 1
 }
 

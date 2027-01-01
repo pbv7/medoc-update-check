@@ -236,10 +236,12 @@ cd C:\Apps\medoc-update-check
 - ☐ Script runs without errors
 - ☐ Telegram message received in your chat
 - ☐ Event Log entry created (Event ID 1000 = success, or 1001 for no update)
+- ☐ The message is not `CHECK NOT RELIABLE`
 
 #### Troubleshooting Steps
 
 - If no Telegram message: Check Event Log for errors (Event ID 1400-1401 for Telegram errors)
+- If the message is `CHECK NOT RELIABLE`: See [README.md - "CHECK NOT RELIABLE" Message](README.md#check-not-reliable-message)
 - If credential error: Verify Setup-Credentials.ps1 completed successfully
 - For complete EventID reference, see [SECURITY.md - Event ID Reference](SECURITY.md#event-id-reference)
 - See [README.md - Troubleshooting](README.md#troubleshooting)
@@ -355,17 +357,18 @@ For each additional server, repeat all steps from Section 3:
 
 ### ☐ Optional: Stagger Execution Times
 
-If monitoring multiple servers, stagger task execution to avoid simultaneous API calls:
+If monitoring multiple servers, stagger task execution to avoid simultaneous API calls. Choose times at least two hours after
+M.E.Doc's own nightly update check:
 
 ```powershell
-# Server 1 at 05:10 AM
-.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-MainOffice.ps1" -ScheduleTime "05:10"
+# Server 1 at 08:00 AM
+.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-MainOffice.ps1" -ScheduleTime "08:00"
 
-# Server 2 at 05:15 AM
-.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-Warehouse.ps1" -ScheduleTime "05:15"
+# Server 2 at 08:05 AM
+.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-Warehouse.ps1" -ScheduleTime "08:05"
 
-# Server 3 at 05:20 AM
-.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-Branch.ps1" -ScheduleTime "05:20"
+# Server 3 at 08:10 AM
+.\utils\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-Branch.ps1" -ScheduleTime "08:10"
 ```
 
 These commands run on separate servers. If one server runs several configs, also give each task its own `-TaskName` and each
@@ -385,6 +388,7 @@ Daily checks:
 
 - ☐ Verify daily notifications arrive
 - ☐ Check for update status (success/failure/no updates)
+- ☐ Act on `CHECK NOT RELIABLE`: until it is fixed, updates are not monitored
 - ☐ Look for unusual patterns or missing days
 
 ### ☐ Weekly: Check Event Log
@@ -414,7 +418,7 @@ For detailed Event Log query guidance, see [TESTING.md - Event Log Test](TESTING
 
 - ☐ One event per scheduled run: Event ID 1001 on normal days, 1000 after a confirmed update
 - ☐ No error Event IDs in unexpected patterns
-- ☐ Checkpoint files updated regularly in ProgramData
+- ☐ Checkpoint files updated daily in ProgramData (they stay unchanged after `CHECK NOT RELIABLE`)
 - ☐ See [SECURITY.md - Event ID Reference](SECURITY.md#event-id-reference) for complete monitoring strategy
 
 ### ☐ Monthly: Review Configuration
@@ -434,9 +438,10 @@ Get-Item "$env:ProgramData\MedocUpdateCheck\checkpoints\last_run_*"
 Verify alerting works by testing failure conditions:
 
 - ☐ Block Telegram API → Event ID 1401 and exit code 1 after up to 4 minutes (the script retries)
-- ☐ Point `MedocLogsPath` in a test config to an empty folder → Event ID 1200 and exit code 1
+- ☐ Point `MedocLogsPath` in a test config to an empty folder → `CHECK NOT RELIABLE` in Telegram, Event ID 1200 and
+  exit code 1
 
-These errors do not reach Telegram. Watch the Event Log or the exit code.
+A Telegram failure cannot be reported in Telegram. Watch the Event Log or the exit code.
 
 **References:**
 
@@ -477,6 +482,7 @@ If bot token needs rotation:
 - **1** — Operational or configuration error
   - Configuration validation failed (missing required keys, invalid values)
   - File system error (logs directory missing, checkpoint write failed)
+  - Planner logs too old or not recognized (Event ID 1205)
   - Telegram transport error (API unreachable, invalid credentials)
   - Requires investigation and remediation
 
@@ -490,7 +496,8 @@ If bot token needs rotation:
 
 - Alert on exit codes 1 and 2
 - Do not restart automatically on exit code 2: the failed update was already reported, so a rerun reports NO UPDATE
-- After a Telegram failure (exit code 1, Event ID 1401) a rerun is safe: it reports the same update again
+- After exit code 1 a rerun is safe: the checkpoint did not move, so an update is still reported (only after Event ID 1500 the
+  message can repeat)
 - Exit code 0 is expected for normal operations (Success or NoUpdate)
 - See [README.md - Exit Codes](README.md#exit-codes) for user-focused documentation
 - For full API details, see `Get-ExitCodeForOutcome` in [lib/MedocUpdateCheck.psm1](lib/MedocUpdateCheck.psm1)
@@ -501,6 +508,7 @@ If bot token needs rotation:
 |---|---|
 | No Telegram messages | [README.md - No Messages in Telegram](README.md#no-messages-in-telegram) |
 | Script won't run from Task Scheduler | [README.md - Script Won't Run from Task Scheduler](README.md#script-wont-run-from-task-scheduler) |
+| "CHECK NOT RELIABLE" message | [README.md - "CHECK NOT RELIABLE" Message](README.md#check-not-reliable-message) |
 | Wrong update status reported | [README.md - Wrong Update Status Reported](README.md#wrong-update-status-reported) |
 | Module load errors | [README.md - Module Load Errors](README.md#module-load-errors) |
 | Credential errors | [SECURITY.md - Sensitive Data Status](SECURITY.md#sensitive-data-status) |

@@ -4,7 +4,7 @@ Background and rationale behind the M.E.Doc update detection algorithm. These do
 capture the finalized analysis/research that backs the current design.
 
 - [Update Detection Rationale](update-detection-rationale.md) — why the 2-marker system is
-  reliable, classification logic, and search strategy details.
+  reliable, classification logic, search strategy details, and why "no update" needs proof.
 - [Implementation Plan (Phase 1)](implementation-plan-phase1.md) — summary of refactor
   from 3 flags to 2 markers, helper functions, and return shape changes.
 - [Log Corpus Summary](log-corpus-summary.md) — high-level stats from manual corpus

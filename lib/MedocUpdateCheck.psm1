@@ -33,6 +33,7 @@ enum MedocEventId {
     LogsDirectoryMissing = 1202             # ❌ M.E.Doc logs directory disappeared during the run (a wrong path gives 1101)
     CheckpointDirCreationFailed = 1203      # ❌ Checkpoint directory creation failed
     EncodingError = 1204                    # ❌ Log file could not be read
+    PlannerLogUnrecognized = 1205           # ❌ Planner logs do not show a recent M.E.Doc update check, or show an unknown one
 
     # 1300-1399: Update/marker validation failures
     UpdateValidationFailed = 1302           # ❌ Update failed (Missing version or completion marker)
@@ -85,13 +86,32 @@ function Get-VersionInfo {
     }
 }
 
+# Statuses that say what happened to the update. Anything else means the check itself did not work
+$conclusiveStatuses = @("Success", "Failed", "NoUpdate")
+
+function Get-CheckErrorReason {
+    <#
+    .SYNOPSIS
+        Returns the reason why a check gave no usable result
+
+    .PARAMETER UpdateResult
+        Result object from Test-UpdateOperationSuccess, or $null
+    #>
+    param($UpdateResult)
+
+    if (-not $UpdateResult) { return "The check returned no result" }
+    if ($UpdateResult.Message) { return $UpdateResult.Message }
+    return "The check returned an unknown status: '$($UpdateResult.Status)'"
+}
+
 function Format-UpdateTelegramMessage {
     <#
     .SYNOPSIS
         Format update result into human-readable Telegram message with emoji
 
     .PARAMETER UpdateResult
-        Result object from Test-UpdateOperationSuccess with Status/ErrorId/Success properties
+        Result object from Test-UpdateOperationSuccess with Status/ErrorId/Success properties.
+        An error, an unknown status or $null gives a "check not reliable" message, never "no update"
 
     .PARAMETER ServerName
         Server name for display
@@ -113,11 +133,14 @@ function Format-UpdateTelegramMessage {
         [string]$CheckTime
     )
 
-    if ($UpdateResult) {
+    if ($UpdateResult -and $UpdateResult.Status -in $conclusiveStatuses) {
+        # The result is known, but some log records are missing or not understood
+        $warningStr = if ($UpdateResult.Warning) { "`n⚠️ $($UpdateResult.Warning)" } else { "" }
+
         # Check explicit Status field for NoUpdate case (Status='NoUpdate', ErrorId=1001)
         if ($UpdateResult.Status -eq "NoUpdate") {
             # NO UPDATE case: Informational message
-            return "ℹ️ NO UPDATE | $ServerName`nChecked: $CheckTime"
+            return "ℹ️ NO UPDATE | $ServerName$warningStr`nChecked: $CheckTime"
         } elseif ($UpdateResult.Success) {
             # SUCCESS case: Clean message (no flags shown)
             $durationStr = ""
@@ -130,17 +153,16 @@ function Format-UpdateTelegramMessage {
             $startTimeStr = if ($UpdateResult.UpdateStartTime) { $UpdateResult.UpdateStartTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
             $endTimeStr = if ($UpdateResult.UpdateEndTime) { $UpdateResult.UpdateEndTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
 
-            return "✅ UPDATE OK | $ServerName`nVersion: $($UpdateResult.FromVersion) → $($UpdateResult.ToVersion)`nStarted: $startTimeStr`nCompleted: $endTimeStr$durationStr`nChecked: $CheckTime"
+            return "✅ UPDATE OK | $ServerName`nVersion: $($UpdateResult.FromVersion) → $($UpdateResult.ToVersion)`nStarted: $startTimeStr`nCompleted: $endTimeStr$durationStr$warningStr`nChecked: $CheckTime"
         } else {
             # FAILURE case: Generic failure message without marker details
             $startTimeStr = if ($UpdateResult.UpdateStartTime) { $UpdateResult.UpdateStartTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
             $failedTimeStr = if ($UpdateResult.UpdateEndTime) { $UpdateResult.UpdateEndTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
 
-            return "❌ UPDATE FAILED | $ServerName`nVersion: $($UpdateResult.FromVersion) → $($UpdateResult.ToVersion)`nStarted: $startTimeStr`nFailed at: $failedTimeStr`nReason: $($UpdateResult.Reason)`nChecked: $CheckTime"
+            return "❌ UPDATE FAILED | $ServerName`nVersion: $($UpdateResult.FromVersion) → $($UpdateResult.ToVersion)`nStarted: $startTimeStr`nFailed at: $failedTimeStr`nReason: $($UpdateResult.Reason)$warningStr`nChecked: $CheckTime"
         }
     } else {
-        # Legacy: $null case (should not happen with new code, but kept for safety)
-        return "ℹ️ NO UPDATE | $ServerName`nChecked: $CheckTime"
+        return "⚠️ CHECK NOT RELIABLE | $ServerName`nReason: $(Get-CheckErrorReason -UpdateResult $UpdateResult)`nChecked: $CheckTime"
     }
 }
 
@@ -150,7 +172,8 @@ function Format-UpdateEventLogMessage {
         Format update result into structured Event Log message (key=value format)
 
     .PARAMETER UpdateResult
-        Result object from Test-UpdateOperationSuccess with Status/ErrorId/Success properties
+        Result object from Test-UpdateOperationSuccess with Status/ErrorId/Success properties.
+        An error, an unknown status or $null gives a "check not reliable" message, never "no update"
 
     .PARAMETER ServerName
         Server name for display
@@ -172,26 +195,28 @@ function Format-UpdateEventLogMessage {
         [string]$CheckTime
     )
 
-    if ($UpdateResult) {
+    if ($UpdateResult -and $UpdateResult.Status -in $conclusiveStatuses) {
+        # The result is known, but some log records are missing or not understood
+        $warningStr = if ($UpdateResult.Warning) { " | Warning=$($UpdateResult.Warning)" } else { "" }
+
         # Check explicit Status field for NoUpdate case (Status='NoUpdate', ErrorId=1001)
         if ($UpdateResult.Status -eq "NoUpdate") {
             # NO UPDATE case: Minimal informational status
-            return "Server=$ServerName | Status=NO_UPDATE | CheckTime=$CheckTime"
+            return "Server=$ServerName | Status=NO_UPDATE$warningStr | CheckTime=$CheckTime"
         } elseif ($UpdateResult.Success) {
             # SUCCESS case: Full details, no flag details
             $startTimeStr = if ($UpdateResult.UpdateStartTime) { $UpdateResult.UpdateStartTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
             $endTimeStr = if ($UpdateResult.UpdateEndTime) { $UpdateResult.UpdateEndTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
-            return "Server=$ServerName | Status=UPDATE_OK | FromVersion=$($UpdateResult.FromVersion) | ToVersion=$($UpdateResult.ToVersion) | UpdateStarted=$startTimeStr | UpdateCompleted=$endTimeStr | Duration=$($UpdateResult.UpdateDuration) | CheckTime=$CheckTime"
+            return "Server=$ServerName | Status=UPDATE_OK | FromVersion=$($UpdateResult.FromVersion) | ToVersion=$($UpdateResult.ToVersion) | UpdateStarted=$startTimeStr | UpdateCompleted=$endTimeStr | Duration=$($UpdateResult.UpdateDuration)$warningStr | CheckTime=$CheckTime"
         } else {
             # FAILURE case: Include marker details for automated alerting, include reason
             $startTime = if ($UpdateResult.UpdateStartTime) { $UpdateResult.UpdateStartTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
             $markerDetails = "MarkerV=$($UpdateResult.MarkerVersionConfirm) | MarkerC=$($UpdateResult.MarkerCompletionMarker) | OpFound=$($UpdateResult.OperationFound)"
 
-            return "Server=$ServerName | Status=UPDATE_FAILED | FromVersion=$($UpdateResult.FromVersion) | ToVersion=$($UpdateResult.ToVersion) | UpdateStarted=$startTime | $markerDetails | Reason=$($UpdateResult.Reason) | CheckTime=$CheckTime"
+            return "Server=$ServerName | Status=UPDATE_FAILED | FromVersion=$($UpdateResult.FromVersion) | ToVersion=$($UpdateResult.ToVersion) | UpdateStarted=$startTime | $markerDetails | Reason=$($UpdateResult.Reason)$warningStr | CheckTime=$CheckTime"
         }
     } else {
-        # Legacy: $null case (should not happen with new code, but kept for safety)
-        return "Server=$ServerName | Status=NO_UPDATE | CheckTime=$CheckTime"
+        return "Server=$ServerName | Status=CHECK_NOT_RELIABLE | Reason=$(Get-CheckErrorReason -UpdateResult $UpdateResult) | CheckTime=$CheckTime"
     }
 }
 
@@ -532,6 +557,44 @@ function Find-UpdateLogFile {
     return @{ Status = "NotFound" }
 }
 
+# Planner logs since about 03.04.2026: Planner=PID_YYYY-MM-DD.log
+$plannerPidLogPattern = '^Planner=\d+_\d{4}-\d{2}-\d{2}\.log$'
+
+function Get-UnknownPlannerLogHint {
+    <#
+    .SYNOPSIS
+        Names files that look like Planner logs but have an unknown name, to help find a changed log name
+
+    .PARAMETER MedocLogsPath
+        Directory containing the M.E.Doc logs
+
+    .PARAMETER Since
+        Only name files created or changed since this time
+
+    .OUTPUTS
+        Text to add to an error message, or an empty string if there are no such files
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$MedocLogsPath,
+
+        [Parameter(Mandatory = $true)]
+        [datetime]$Since
+    )
+
+    # Windows can update LastWriteTime late while M.E.Doc keeps the file open, so check CreationTime too
+    $names = @(
+        Get-ChildItem -Path $MedocLogsPath -Filter '*Planner*' -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne 'Planner.log' -and $_.Name -notmatch $plannerPidLogPattern } |
+            Where-Object { $_.LastWriteTime -ge $Since -or $_.CreationTime -ge $Since } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 3 -ExpandProperty Name
+    )
+
+    if ($names.Count -eq 0) { return "" }
+    return " New files with an unknown name: $($names -join ', ')."
+}
+
 function Test-UpdateOperationSuccess {
     <#
     .SYNOPSIS
@@ -548,12 +611,21 @@ function Test-UpdateOperationSuccess {
     .PARAMETER EncodingCodePage
         Log file encoding code page (default: $defaultCodePage)
 
+    .PARAMETER MaxUpdateCheckAgeHours
+        How old the newest M.E.Doc update check result may be (default: $defaultMaxUpdateCheckAgeHours)
+
+    .PARAMETER CheckTime
+        Time to compare the logs with (default: now)
+
     .OUTPUTS
         Always returns a hashtable with these keys:
         - Status: "Success", "Failed", "NoUpdate", or "Error"
         - ErrorId: Event ID from [MedocEventId] enum
-        NoUpdate and Error add only:
+        NoUpdate and Error add:
         - Message: What happened
+        NoUpdate, Success and Failed add:
+        - CheckpointTime: SinceTime for the next check. Everything before it was understood or is named in Warning
+        - Warning: Why an update may be missing (a period without records or with unknown ones), otherwise $null
         Success and Failed add:
         - Success: $true if validation passed
         - FromVersion: Starting version (e.g., "11.02.183")
@@ -578,6 +650,14 @@ function Test-UpdateOperationSuccess {
            - Version confirmation: Версія програми - {TARGET_VERSION}
            - Completion marker: Завершення роботи, операція "Оновлення"
         5. Return SUCCESS only if both markers present, otherwise FAILURE
+
+        M.E.Doc checks for updates every night and logs the result: a downloaded package, or
+        "Нові оновлення відсутні". NoUpdate needs such a fresh result. Without it the check returns ERROR,
+        because a new log name, format, encoding or text looks the same as a quiet night.
+
+        CheckpointTime follows the check results in the logs, not the time of the run. It stops at an
+        unknown update record. A period without results longer than 1.5 x MaxUpdateCheckAgeHours is named in
+        Warning, so save CheckpointTime only after Warning was delivered.
     #>
     param(
         [Parameter(Mandatory = $true)]
@@ -587,7 +667,13 @@ function Test-UpdateOperationSuccess {
         $SinceTime,
 
         [Parameter(Mandatory = $false)]
-        [int]$EncodingCodePage = $defaultCodePage
+        [int]$EncodingCodePage = $defaultCodePage,
+
+        [Parameter(Mandatory = $false)]
+        [int]$MaxUpdateCheckAgeHours = $defaultMaxUpdateCheckAgeHours,
+
+        [Parameter(Mandatory = $false)]
+        [datetime]$CheckTime = (Get-Date)
     )
 
     $Encoding = [System.Text.Encoding]::GetEncoding($EncodingCodePage)
@@ -600,12 +686,15 @@ function Test-UpdateOperationSuccess {
         if (Test-Path $classicPlannerLogPath) { $classicPlannerLogPath }
 
         Get-ChildItem -Path $MedocLogsPath -Filter 'Planner=*.log' -File -ErrorAction SilentlyContinue |
-            Where-Object Name -Match '^Planner=\d+_\d{4}-\d{2}-\d{2}\.log$' |
+            Where-Object Name -Match $plannerPidLogPattern |
             ForEach-Object FullName
     )
 
+    $oldestValidCheck = $CheckTime.AddHours(-$MaxUpdateCheckAgeHours)
+
     if ($plannerLogPaths.Count -eq 0) {
-        $errorMsg = "Planner log not found in $MedocLogsPath (expected Planner.log or Planner=PID_YYYY-MM-DD.log)"
+        $errorMsg = "Planner log not found in $MedocLogsPath (expected Planner.log or Planner=PID_YYYY-MM-DD.log)."
+        $errorMsg += Get-UnknownPlannerLogHint -MedocLogsPath $MedocLogsPath -Since $oldestValidCheck
         Write-Error $errorMsg
         return @{
             Status  = "Error"
@@ -620,13 +709,11 @@ function Test-UpdateOperationSuccess {
     # Phase 1: Find the LATEST update trigger across all Planner logs
     # Planner.log uses a 4-digit year, Planner=PID files use a 2-digit year
     $plannerTimestampFormats = [string[]]@('dd.MM.yyyy H:mm:ss', 'dd.MM.yy H:mm:ss')
-    $updateTime = $null
-    $targetVersionNum = $null
-    $fromVersion = $null
-    $toVersion = $null
+    $triggerPattern = 'Завантаження оновлення.*ezvit\.(?<from>\d+\.\d+\.\d+)-(?<to>\d+\.\d+\.(?<target>\d+))\.upd'
 
     # Do not skip files by the date in their name: a file stays open past midnight and also holds
     # lines from the next day
+    $records = [System.Collections.Generic.List[object]]::new()
     foreach ($plannerLogPath in $plannerLogPaths) {
         try {
             # @() is required: Get-Content returns a plain string for a one-line file, and indexing
@@ -644,58 +731,133 @@ function Test-UpdateOperationSuccess {
             }
         }
 
-        # Search from the end so the first trigger found is the most recent one in this file
-        for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $line = $lines[$i]
+
+            # Only lines about an update package (.upd) or "no new updates" matter
+            if ($line -notmatch '\.upd\b|Нові оновлення відсутні') { continue }
+
             # Planner.log:     23.10.2025 5:00:00 EventText
             # Planner=PID log: 23.10.25 05:00:00.123 0000000F WARNING Planner EventText
             # Regex captures: [1]=Date, [2]=Time, [3]=Event (with thread, level and source in the new format)
-            if ($lines[$i] -notmatch '^(\d{2}\.\d{2}\.(?:\d{4}|\d{2}))\s+(\d{1,2}:\d{2}:\d{2})(?:\.\d+)?\s+(.+)$') {
-                continue
-            }
-            $logEvent = $matches[3]
-            try {
-                $timestamp = [DateTime]::ParseExact(
+            $logEvent = $line.Trim()
+            $timestamp = [datetime]::MinValue
+            $isTimeKnown = $false
+            if ($line -match '^(\d{2}\.\d{2}\.(?:\d{4}|\d{2}))\s+(\d{1,2}:\d{2}:\d{2})(?:\.\d+)?\s+(.+)$') {
+                $logEvent = $matches[3]
+                $isTimeKnown = [DateTime]::TryParseExact(
                     "$($matches[1]) $($matches[2])",
                     $plannerTimestampFormats,
                     [System.Globalization.CultureInfo]::InvariantCulture,
-                    [System.Globalization.DateTimeStyles]::None)
-            } catch {
-                continue
+                    [System.Globalization.DateTimeStyles]::None,
+                    [ref]$timestamp)
             }
-
-            # Break only when records are strictly older than checkpoint
-            # Records with timestamp equal to checkpoint are still processed (may contain new updates)
-            if ($SinceTime -and $timestamp -lt $SinceTime) {
-                break
-            }
-
-            if ($logEvent -match 'Завантаження оновлення.*ezvit\.[\d\.]+-[\d\.]+\.upd') {
-                if (-not $updateTime -or $timestamp -gt $updateTime) {
-                    $updateTime = $timestamp
-                    $fromVersion = $null
-                    $toVersion = $null
-                    $targetVersionNum = $null
-
-                    # Extract version: ezvit.11.02.185-11.02.186.upd → 185 and 186
-                    if ($logEvent -match 'ezvit\.(\d+\.\d+\.\d+)-(\d+\.\d+\.(\d+))\.upd') {
-                        $fromVersion = $matches[1]         # 11.02.185
-                        $toVersion = $matches[2]           # 11.02.186
-                        $targetVersionNum = $matches[3]    # 186 (last part only, used for marker validation)
+            if (-not $isTimeKnown) {
+                # An update line must not get lost: use the time of the line before it, or of the file, and
+                # treat it as unknown below
+                if ($line -notmatch '\.upd\b') { continue }
+                $timestamp = (Get-Item -LiteralPath $plannerLogPath).LastWriteTime
+                for ($j = $i - 1; $j -ge 0; $j--) {
+                    $lineTime = [datetime]::MinValue
+                    if ($lines[$j] -match '^(\d{2}\.\d{2}\.(?:\d{4}|\d{2}))\s+(\d{1,2}:\d{2}:\d{2})' -and
+                        [DateTime]::TryParseExact("$($matches[1]) $($matches[2])", $plannerTimestampFormats,
+                            [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$lineTime)) {
+                        $timestamp = $lineTime.AddSeconds(1)    # After that line, which may be the last one checked
+                        break
                     }
                 }
-                break
             }
+
+            # Skip times in the future: M.E.Doc cannot have written them, so the date was not read correctly
+            if ($timestamp -gt $CheckTime) { continue }
+
+            $records.Add([pscustomobject]@{
+                Time      = $timestamp
+                Event     = $logEvent
+                File      = Split-Path $plannerLogPath -Leaf
+                IsPackage = $logEvent -match '\.upd\b'
+                IsTrigger = $isTimeKnown -and $logEvent -match $triggerPattern
+                ToVersion = if ($logEvent -match '-(\d+\.\d+\.\d+)\.upd\b') { $matches[1] -as [version] } else { $null }
+            })
         }
     }
 
-    # If no update operation found
-    if (-not $updateTime) {
+    # What M.E.Doc's own update checks found: an update trigger or "no new updates"
+    $checkResults = @($records | Where-Object { $_.IsTrigger -or -not $_.IsPackage } | Sort-Object Time -Stable)
+    $lastUpdateCheckTime = if ($checkResults.Count -gt 0) { $checkResults[-1].Time } else { $null }
+
+    # Records with timestamp equal to SinceTime are still processed (may contain new updates)
+    $trigger = $checkResults | Where-Object { $_.IsTrigger -and (-not $SinceTime -or $_.Time -ge $SinceTime) } | Select-Object -Last 1
+
+    # Another line about the newest known package or an older one (cleanup, for example) is not a new update
+    $newestVersion = $checkResults | Where-Object IsTrigger | Sort-Object ToVersion | Select-Object -Last 1 -ExpandProperty ToVersion
+    $unknownRecords = @($records |
+        Where-Object { $_.IsPackage -and -not $_.IsTrigger -and (-not $SinceTime -or $_.Time -ge $SinceTime) } |
+        Where-Object { -not $_.ToVersion -or -not $newestVersion -or $_.ToVersion -gt $newestVersion } |
+        Sort-Object Time -Stable)
+
+    # Is there a reason to believe that an update is missing in the records above?
+    $problem = $null
+    if ($unknownRecords.Count -gt 0) {
+        $shownEvent = $unknownRecords[0].Event
+        if ($shownEvent.Length -gt 200) { $shownEvent = $shownEvent.Substring(0, 200) + "..." }
+        $problem = "Unknown update record in $($unknownRecords[0].File): $shownEvent"
+        if ($unknownRecords.Count -gt 1) { $problem += " (and $($unknownRecords.Count - 1) more)" }
+    } elseif (-not $lastUpdateCheckTime -or $lastUpdateCheckTime -lt $oldestValidCheck) {
+        $lastCheckText = if ($lastUpdateCheckTime) { $lastUpdateCheckTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "none" }
+        $problem = "No M.E.Doc update check result in the Planner logs for the last $MaxUpdateCheckAgeHours hours (last one: $lastCheckText). "
+        $problem += "M.E.Doc did not finish its update check, or its logs changed."
+        $problem += Get-UnknownPlannerLogHint -MedocLogsPath $MedocLogsPath -Since $oldestValidCheck
+    }
+
+    if (-not $trigger -and $problem) {
+        Write-Error $problem
         return @{
-            Status  = "NoUpdate"
-            ErrorId = [MedocEventId]::NoUpdate
-            Message = "No update operation found in logs"
+            Status  = "Error"
+            ErrorId = [MedocEventId]::PlannerLogUnrecognized
+            Message = $problem
         }
     }
+
+    # Follow the check results up to the newest one, or up to the first unknown record. Nights without a
+    # result in between are named in the message. The checkpoint is saved only after that message is
+    # delivered. Gaps before the update do not matter: M.E.Doc installs updates in order
+    $understoodUntil = if ($trigger) { $trigger.Time } elseif ($SinceTime) { $SinceTime } else { $lastUpdateCheckTime }
+    $gaps = [System.Collections.Generic.List[string]]::new()
+    foreach ($checkResult in $checkResults) {
+        if ($checkResult.Time -lt $understoodUntil) { continue }
+        if ($unknownRecords | Where-Object { $_.Time -ge $understoodUntil -and $_.Time -le $checkResult.Time }) { break }
+        # Half a period more than the limit: a check that only ran some hours later is not a missed night
+        if (($checkResult.Time - $understoodUntil).TotalHours -gt 1.5 * $MaxUpdateCheckAgeHours) {
+            $gaps.Add("$($understoodUntil.ToString('dd.MM.yyyy HH:mm')) and $($checkResult.Time.ToString('dd.MM.yyyy HH:mm'))")
+        }
+        $understoodUntil = $checkResult.Time
+    }
+    if ($gaps.Count -gt 0) {
+        $gapText = "No M.E.Doc update check result between $($gaps -join ', between '). Check the M.E.Doc version by hand."
+        $problem = if ($problem) { "$problem $gapText" } else { $gapText }
+    }
+
+    # One second is added because the next check includes records at exactly this time
+    $checkpointTime = if ($trigger -or $understoodUntil -ne $SinceTime) { $understoodUntil.AddSeconds(1) } else { $SinceTime }
+
+    # If no update operation found
+    if (-not $trigger) {
+        return @{
+            Status         = "NoUpdate"
+            ErrorId        = [MedocEventId]::NoUpdate
+            Message        = "No update operation found in logs"
+            CheckpointTime = $checkpointTime
+            Warning        = $problem
+        }
+    }
+
+    # Extract version: ezvit.11.02.185-11.02.186.upd → 185 and 186
+    $null = $trigger.Event -match $triggerPattern
+    $fromVersion = $matches['from']           # 11.02.185
+    $toVersion = $matches['to']               # 11.02.186
+    $targetVersionNum = $matches['target']    # 186 (last part only, used for marker validation)
+    $updateTime = $trigger.Time
 
     # Phase 2: Locate update log file (supports both old and new formats)
     $updateLogDate = $updateTime.ToString('yyyy-MM-dd')
@@ -732,6 +894,8 @@ function Test-UpdateOperationSuccess {
             MarkerCompletionMarker = $false
             OperationFound         = $false
             Reason                 = "Update log file not found (validation skipped because update log is missing)"
+            CheckpointTime         = $checkpointTime
+            Warning                = $problem
         }
     } elseif ($logFileResult.Status -ne "Found") {
         $errorMsg = "Unexpected update log discovery status: $($logFileResult.Status)"
@@ -841,6 +1005,8 @@ function Test-UpdateOperationSuccess {
         MarkerCompletionMarker = $classificationResult.CompletionMarker
         OperationFound       = $classificationResult.OperationFound
         Reason               = $classificationResult.Message
+        CheckpointTime       = $checkpointTime
+        Warning              = $problem
     }
 }
 
@@ -1029,7 +1195,12 @@ function Invoke-MedocUpdateCheck {
     .DESCRIPTION
         Checks the logs, sends the result to Telegram, then saves the checkpoint and writes the
         result to the Event Log. The checkpoint is saved only after Telegram accepted the message,
-        so an update is not lost when Telegram cannot be reached.
+        so an update is not lost when Telegram cannot be reached. It holds the time up to which the
+        logs were understood.
+
+        If the check itself fails, it sends "CHECK NOT RELIABLE" and keeps the checkpoint, so the next
+        run looks at the same period again. Only errors in the server name or the Telegram settings are
+        not sent, because they are needed for the message.
 
     .PARAMETER Config
         Hashtable with configuration (required keys):
@@ -1042,15 +1213,16 @@ function Invoke-MedocUpdateCheck {
         Optional keys:
         - LastRunFile: Path to checkpoint file (if not provided, uses $env:ProgramData/MedocUpdateCheck/checkpoints/)
         - EncodingCodePage: Log file encoding code page (default: $defaultCodePage)
+        - MaxUpdateCheckAgeHours: How old the newest M.E.Doc update check result may be (default: $defaultMaxUpdateCheckAgeHours)
         - EventLogSource: Event Log source name (default: "M.E.Doc Update Check")
 
     .OUTPUTS
         [pscustomobject] with properties:
         - Outcome: 'Success' | 'NoUpdate' | 'UpdateFailed' | 'Error'
           * Success: Update confirmed with both markers
-          * NoUpdate: No update detected in logs since last run
+          * NoUpdate: M.E.Doc checked for updates and found none since last run
           * UpdateFailed: Update detected but validation failed (missing markers, version mismatch, or no update log)
-          * Error: Configuration, I/O, or notification transport error
+          * Error: Configuration, I/O, or notification transport error, or logs that are too old or not understood
         - EventId: [int] from MedocEventId enum (for Event Log tracing)
         - NotificationSent: [bool] - whether notification reached Telegram
         - UpdateResult: [hashtable] from Test-UpdateOperationSuccess (when test was executed) or $null if config validation failed before test
@@ -1065,6 +1237,12 @@ function Invoke-MedocUpdateCheck {
         [Parameter(Mandatory = $true)]
         [hashtable]$Config
     )
+
+    # Used by the catch block: whether Telegram settings are valid, and whether a message was already sent
+    $canNotify = $false
+    $notificationSent = $false
+    $currentTime = Get-Date
+    $currentTimestamp = $currentTime.ToString("dd.MM.yyyy HH:mm:ss")
 
     try {
         # Helper: Build standardized outcome object
@@ -1083,6 +1261,28 @@ function Invoke-MedocUpdateCheck {
                 UpdateResult     = $UpdateResult
             }
         }
+
+        # Helper: Report a check that gave no usable result to the Event Log and Telegram
+        function Send-CheckError {
+            param($EventId, [string]$Message, $UpdateResult)
+
+            $errorResult = @{ Status = "Error"; ErrorId = $EventId; Message = $Message }
+            $eventLogMessage = Format-UpdateEventLogMessage -UpdateResult $errorResult -ServerName $Config.ServerName -CheckTime $currentTimestamp
+            Write-EventLogEntry -Message $eventLogMessage -EventType Error -EventId ([int]$EventId) -EventLogSource $Config.EventLogSource
+
+            $telegramMessage = Format-UpdateTelegramMessage -UpdateResult $errorResult -ServerName $Config.ServerName -CheckTime $currentTimestamp
+            $sendResult = Send-TelegramMessage -BotToken $Config.BotToken -ChatId $Config.ChatId -Text $telegramMessage
+            # With -ErrorAction Stop, Write-Error below jumps to the catch block, which must not send again
+            Set-Variable -Name notificationSent -Value $sendResult.Sent -Scope 1
+            if (-not $sendResult.Sent) {
+                Write-EventLogEntry -Message $sendResult.ErrorMessage -EventType Error -EventId $sendResult.EventId -EventLogSource $Config.EventLogSource
+                Write-Error $sendResult.ErrorMessage
+            }
+
+            Write-Error $Message
+            return (New-OutcomeObject -Outcome 'Error' -EventId $EventId -NotificationSent:$sendResult.Sent -UpdateResult $UpdateResult)
+        }
+
         # Set first: every Event Log entry below uses it, config errors included
         if (-not $Config.EventLogSource) { $Config.EventLogSource = "M.E.Doc Update Check" }
 
@@ -1106,15 +1306,6 @@ function Invoke-MedocUpdateCheck {
         return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigInvalidValue) -NotificationSent:$false -UpdateResult $null)
     }
 
-    # MedocLogsPath validation: directory exists
-    $logsPathResult = Test-MedocLogsPath -MedocLogsPath $Config.MedocLogsPath
-    if (-not $logsPathResult.Valid) {
-        $errorMsg = "Config error: $($logsPathResult.ErrorMessage)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue) -EventLogSource $Config.EventLogSource
-        Write-Error $errorMsg
-        return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigInvalidValue) -NotificationSent:$false -UpdateResult $null)
-    }
-
     # BotToken validation: must be non-empty and match Telegram format
     $botTokenResult = Test-BotToken -BotToken $Config.BotToken
     if (-not $botTokenResult.Valid) {
@@ -1133,6 +1324,15 @@ function Invoke-MedocUpdateCheck {
         return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigInvalidValue) -NotificationSent:$false -UpdateResult $null)
     }
 
+    # Everything needed for a Telegram message is valid, so errors below are sent too
+    $canNotify = $true
+
+    # MedocLogsPath validation: directory exists
+    $logsPathResult = Test-MedocLogsPath -MedocLogsPath $Config.MedocLogsPath
+    if (-not $logsPathResult.Valid) {
+        return (Send-CheckError -EventId ([MedocEventId]::ConfigInvalidValue) -Message "Config error: $($logsPathResult.ErrorMessage)")
+    }
+
     # Set defaults for optional config
     if (-not $Config.ContainsKey("EncodingCodePage")) { $Config.EncodingCodePage = $defaultCodePage }
 
@@ -1143,10 +1343,16 @@ function Invoke-MedocUpdateCheck {
         Write-Warning $encodingResult.ErrorMessage
         $Config.EncodingCodePage = $encodingResult.DefaultValue
     } elseif (-not $encodingResult.Valid) {
-        $errorMsg = "Config error: $($encodingResult.ErrorMessage)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::ConfigInvalidValue) -EventLogSource $Config.EventLogSource
-        Write-Error $errorMsg
-        return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::ConfigInvalidValue) -NotificationSent:$false -UpdateResult $null)
+        return (Send-CheckError -EventId ([MedocEventId]::ConfigInvalidValue) -Message "Config error: $($encodingResult.ErrorMessage)")
+    }
+
+    # MaxUpdateCheckAgeHours validation: whole number of hours (with fallback to default)
+    if (-not $Config.ContainsKey("MaxUpdateCheckAgeHours")) { $Config.MaxUpdateCheckAgeHours = $defaultMaxUpdateCheckAgeHours }
+    $maxAgeResult = Test-MaxUpdateCheckAge -MaxUpdateCheckAgeHours $Config.MaxUpdateCheckAgeHours
+    if ($maxAgeResult.IsWarning) {
+        Write-EventLogEntry -Message $maxAgeResult.ErrorMessage -EventType Warning -EventId ([MedocEventId]::ConfigInvalidValue) -EventLogSource $Config.EventLogSource
+        Write-Warning $maxAgeResult.ErrorMessage
+        $Config.MaxUpdateCheckAgeHours = $maxAgeResult.DefaultValue
     }
 
     # Checkpoint file handling - support both explicit path and automatic system-wide location
@@ -1171,10 +1377,7 @@ function Invoke-MedocUpdateCheck {
                 New-Item -ItemType Directory -Path $checkpointDir -Force -ErrorAction Stop | Out-Null
             } catch {
                 # Cannot create checkpoint directory = cannot persist state = blocking error
-                $errorMsg = "Failed to create checkpoint directory: $_"
-                Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::CheckpointDirCreationFailed) -EventLogSource $Config.EventLogSource
-                Write-Error $errorMsg
-                return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::CheckpointDirCreationFailed) -NotificationSent:$false -UpdateResult $null)
+                return (Send-CheckError -EventId ([MedocEventId]::CheckpointDirCreationFailed) -Message "Failed to create checkpoint directory: $_")
             }
         }
 
@@ -1190,25 +1393,17 @@ function Invoke-MedocUpdateCheck {
                 New-Item -ItemType Directory -Path $checkpointDir -Force -ErrorAction Stop | Out-Null
             } catch {
                 # Cannot create checkpoint directory = cannot persist state = blocking error
-                $errorMsg = "Failed to create checkpoint directory: $_"
-                Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::CheckpointDirCreationFailed) -EventLogSource $Config.EventLogSource
-                Write-Error $errorMsg
-                return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::CheckpointDirCreationFailed) -NotificationSent:$false -UpdateResult $null)
+                return (Send-CheckError -EventId ([MedocEventId]::CheckpointDirCreationFailed) -Message "Failed to create checkpoint directory: $_")
             }
         }
     }
 
-    $currentTimestamp = Get-Date -Format "dd.MM.yyyy HH:mm:ss"
-
     # Verify M.E.Doc logs directory exists
     if (-not (Test-Path $Config.MedocLogsPath)) {
-        $errorMsg = "M.E.Doc logs directory not found: $($Config.MedocLogsPath)"
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::LogsDirectoryMissing) -EventLogSource $Config.EventLogSource
-        Write-Error $errorMsg
-        return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::LogsDirectoryMissing) -NotificationSent:$false -UpdateResult $null)
+        return (Send-CheckError -EventId ([MedocEventId]::LogsDirectoryMissing) -Message "M.E.Doc logs directory not found: $($Config.MedocLogsPath)")
     }
 
-    # Get last run time from checkpoint file for filtering logs
+    # Read the checkpoint: the logs were already checked up to this time
     $lastRunTime = $null
     if (Test-Path $Config.LastRunFile) {
         $lastRunTimestamp = Get-Content $Config.LastRunFile
@@ -1217,26 +1412,31 @@ function Invoke-MedocUpdateCheck {
         } catch {
             $lastRunTime = $null
         }
+
+        # A wrong server clock can leave a checkpoint in the future, which would hide every update until then
+        if ($lastRunTime -gt $currentTime) {
+            Write-Warning "Checkpoint $lastRunTimestamp is in the future and is ignored: $($Config.LastRunFile)"
+            $lastRunTime = $null
+        }
     }
 
     # Analyze update operation result
     # Use the M.E.Doc logs directory from config (already a directory, not a file path)
     $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $Config.MedocLogsPath `
         -SinceTime $lastRunTime `
-        -EncodingCodePage $Config.EncodingCodePage
+        -EncodingCodePage $Config.EncodingCodePage `
+        -MaxUpdateCheckAgeHours $Config.MaxUpdateCheckAgeHours `
+        -CheckTime $currentTime
 
     # Determine Event ID and messages based on update result
     $telegramMessage = $null
     $eventLogMessage = $null
     $eventId = $null
 
-    # Handle errors from Test-UpdateOperationSuccess
-    if ($updateResult.Status -eq "Error") {
-        # Planner log missing or other file system error. Test-UpdateOperationSuccess only returns it, so log it here
-        $errorMsg = $updateResult.Message
-        Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([int]$updateResult.ErrorId) -EventLogSource $Config.EventLogSource
-        Write-Error $errorMsg
-        return (New-OutcomeObject -Outcome 'Error' -EventId ([int]$updateResult.ErrorId) -NotificationSent:$false -UpdateResult $updateResult)
+    # No usable result: send the reason and keep the checkpoint, so the next run checks this period again
+    if (-not $updateResult -or $updateResult.Status -notin $conclusiveStatuses) {
+        $errorEventId = if ($updateResult.ErrorId) { $updateResult.ErrorId } else { [MedocEventId]::GeneralError }
+        return (Send-CheckError -EventId $errorEventId -Message (Get-CheckErrorReason -UpdateResult $updateResult) -UpdateResult $updateResult)
     }
 
     # Format messages using new formatting functions
@@ -1255,12 +1455,17 @@ function Invoke-MedocUpdateCheck {
         return (New-OutcomeObject -Outcome 'Error' -EventId $sendResult.EventId -NotificationSent:$false -UpdateResult $updateResult)
     }
 
-    # Save the checkpoint right after sending, so nothing in between can cause a duplicate message
+    $notificationSent = $true
+
+    # Save the checkpoint right after sending, so nothing in between can cause a duplicate message.
+    # It holds how far the logs were understood, not the time of this run, and never moves back.
     $checkpointError = $null
-    try {
-        $currentTimestamp | Set-Content $Config.LastRunFile -ErrorAction Stop
-    } catch {
-        $checkpointError = "Failed to update checkpoint file (the Telegram message was sent, the next run may repeat it): $_"
+    if (-not $lastRunTime -or $updateResult.CheckpointTime -gt $lastRunTime) {
+        try {
+            $updateResult.CheckpointTime.ToString("dd.MM.yyyy HH:mm:ss") | Set-Content $Config.LastRunFile -ErrorAction Stop
+        } catch {
+            $checkpointError = "Failed to update checkpoint file (the Telegram message was sent, the next run may repeat it): $_"
+        }
     }
 
     # Log the result with appropriate level: success/no-update = Information, all failures = Error
@@ -1301,13 +1506,17 @@ function Invoke-MedocUpdateCheck {
         # Catch-all for any unexpected exceptions in Invoke-MedocUpdateCheck
         $errorMsg = "Unexpected error during update check: $_"
         try {
+            # If the result was already sent, a second message would contradict it
+            if ($canNotify -and -not $notificationSent) {
+                return (Send-CheckError -EventId ([MedocEventId]::GeneralError) -Message $errorMsg)
+            }
             Write-EventLogEntry -Message $errorMsg -EventType Error -EventId ([MedocEventId]::GeneralError) -EventLogSource $Config.EventLogSource
         } catch {
-            # If Event Log fails, still report the error
-            Write-Error $errorMsg
+            # If reporting fails too, still return the error
+            Write-Warning "Could not report the error: $_"
         }
         Write-Error $errorMsg
-        return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::GeneralError) -NotificationSent:$false -UpdateResult $null)
+        return (New-OutcomeObject -Outcome 'Error' -EventId ([MedocEventId]::GeneralError) -NotificationSent:$notificationSent -UpdateResult $null)
     }
 }
 
@@ -1333,7 +1542,7 @@ function Get-ExitCodeForOutcome {
     .OUTPUTS
         [int] Exit code:
         - 0: Success or NoUpdate (routine operation)
-        - 1: Error (configuration, I/O, Telegram transport issues)
+        - 1: Error (configuration, I/O, Telegram transport issues, logs too old or not understood)
         - 2: UpdateFailed (update validation failed - missing markers, version mismatch, or no update log)
 
     .EXAMPLE

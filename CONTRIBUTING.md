@@ -155,12 +155,14 @@ security considerations, and workflow procedures for this project.
    - Return meaningful error objects, don't throw silently
    - Log errors to Windows Event Log (`Run.ps1` errors before the module loads go only to the console)
    - Provide detailed error messages for debugging
+   - Never report "no update" only because nothing was found. It needs a fresh M.E.Doc check result in the logs. Anything else
+     is an error and goes to Telegram as `CHECK NOT RELIABLE`
 
 5. **Idempotency**
    - Running the script multiple times should be safe
    - Checkpoint system prevents duplicate notifications
-   - The checkpoint is saved only after the Telegram message is sent. If sending fails, the next run
-     reports the same update again
+   - The checkpoint holds the time up to which the logs were understood. It is saved only after the Telegram message
+     was sent, so the next run checks everything after it again
 
 6. **Universal Code: System Variables Instead of Hardcoded Paths**
    - **NEVER hardcode** system paths like `C:\ProgramData` or `C:\Windows`
@@ -1262,7 +1264,7 @@ function Test-UpdateOperationSuccess {
         - MarkerCompletionMarker: [bool] Completion marker found
         - Reason: [string] Human-readable status message
 
-        Always returns a hashtable with Status and ErrorId. NoUpdate and Error add only Message.
+        Always returns a hashtable with Status and ErrorId. NoUpdate and Error add Message.
         Status values: Success, Failed, NoUpdate, or Error.
 
     .EXAMPLE
@@ -1494,7 +1496,7 @@ Write-Host "All markers confirmed: $($result.MarkerVersionConfirm -and $result.M
 | Scenario | Directory | Expected Result |
 |----------|-----------|-----------------|
 | Successful | success-both-markers | Status = "Success", all markers = $true |
-| No Updates | failure-no-update-detected | Status = "NoUpdate", ErrorId = NoUpdate (1001) |
+| No Updates | failure-no-update-detected | Status = "NoUpdate", ErrorId = NoUpdate (1001). Needs `-CheckTime "2025-10-26 08:00"`, because old logs give 1205 |
 | Missing Version Marker | failure-missing-version-marker | Status = "Failed", Success = $false (version marker missing) |
 | Missing Completion Marker | failure-missing-completion-marker | Status = "Failed", Success = $false (completion marker missing) |
 | No Update Log | failure-no-update-log | Status = "Failed", ErrorId = UpdateLogMissing (1201) |

@@ -73,7 +73,7 @@ The system validates update success by checking for **2 critical markers** in th
 
 - ✅ **SUCCESS:** Both markers V AND C present
 - ❌ **FAILED:** Either marker V OR C missing (operation detected but incomplete)
-- ℹ️ **NO UPDATE:** The Planner logs contain no update trigger (no operation to evaluate)
+- ℹ️ **NO UPDATE:** The Planner logs have a fresh M.E.Doc check result and no update trigger (no operation to evaluate)
 
 ---
 
@@ -173,7 +173,8 @@ process started but did not finish (suspicious: update triggered but logs incomp
 
 **Files:**
 
-- `Planner.log` - Contains NO update trigger entries (no `Завантаження оновлення ezvit.X.X.X-X.X.X.upd` pattern)
+- `Planner.log` - Contains NO update trigger entries (no `Завантаження оновлення ezvit.X.X.X-X.X.X.upd` pattern). The last entry is
+  the M.E.Doc check result `Нові оновлення відсутні` on 26.10.2025, so tests pass `-CheckTime` for that morning
 - No `update_*.log` file (not created because no update was triggered)
 
 **Markers:** Neither marker found (no operation to evaluate)
@@ -181,7 +182,7 @@ process started but did not finish (suspicious: update triggered but logs incomp
 **Outcome:** NO UPDATE (ErrorId=1001)
 
 - Status: "NoUpdate"
-- No `Success` key (only Status, ErrorId, Message)
+- No `Success` key (only Status, ErrorId, Message, CheckpointTime, Warning)
 
 **Use case:** Validate distinction between "no update activity" and "update failed".
 This is informational (not an error) and formats differently in Telegram messages
@@ -206,10 +207,9 @@ This is informational (not an error) and formats differently in Telegram message
 - No `update_*.log` file (update log was not created or is missing)
 
 **Outcome:** FAILED (ErrorId=1201 - UpdateLogMissing) when Planner.log shows an update
-trigger. If Planner.log had no trigger, it would be treated as NO UPDATE (1001) instead.
+trigger. Without a trigger the result would be NO UPDATE (1001) if M.E.Doc logged a fresh check result, otherwise an error (1205).
 
-**Use case:** Validate handling of missing update logs. If no update trigger in
-Planner.log → NO UPDATE. If update trigger exists but log missing → suspicious scenario
+**Use case:** Validate handling of missing update logs: M.E.Doc started an update, but there is no log of it
 
 **Test Coverage:**
 
@@ -314,7 +314,7 @@ Must distinguish `операція "Оновлення"` from
 1. ✅ **Success** - Both markers present, classic format (V✓ C✓)
 2. ❌ **Failed - Missing Version** - Completion without version confirmation (V✗ C✓)
 3. ❌ **Failed - Missing Completion** - Incomplete operation (V✓/✗ C✗)
-4. ℹ️ **No Update** - No update entries in logs (no Planner update trigger)
+4. ℹ️ **No Update** - M.E.Doc checked for updates and found none (no Planner update trigger)
 5. ❌ **No Update Log** - Update log file missing after Planner shows update trigger
 6. ✅ **Success - New Format** - Both markers present, new `update=PID` format only
 7. ✅ **Success - Transitional** - Classic file has extraction only, new format has upgrade
@@ -329,6 +329,7 @@ Must distinguish `операція "Оновлення"` from
 - FAILED: 1302 (marker failure), 1201 (missing update log)
 - NO UPDATE: 1001
 - UNREADABLE LOG: 1204 (tested via direct unit tests, not file-based scenarios)
+- UNKNOWN OR OLD PLANNER LOGS: 1205 (tested with logs generated relative to the current time)
 
 ---
 
@@ -451,6 +452,7 @@ When adding new test scenarios:
 
 2. **Create Planner.log** with Windows-1251 encoding:
    - Include update trigger line if applicable
+   - For a NO UPDATE scenario, end with the M.E.Doc check result `Нові оновлення відсутні` and pass `-CheckTime` in the test
    - Use format: `DD.MM.YYYY H:MM:SS {message}`
    - Use actual M.E.Doc event text (e.g., `Завантаження оновлення ezvit.X.X.X-X.X.X.upd`)
 
@@ -470,7 +472,7 @@ When adding new test scenarios:
 
 5. **Add corresponding Pester test** in `tests/MedocUpdateCheck.Tests.ps1`:
    - Test marker detection
-   - Test outcome (Success/Failed/NoUpdate)
+   - Test outcome (Success/Failed/NoUpdate/Error)
    - Test message formatting
    - Test checkpoint filtering if applicable
 
