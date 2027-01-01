@@ -1112,6 +1112,9 @@ Duration: 1 min 57 sec
 Checked: 28.10.2025 12:33:45
 ```
 
+For an update started by hand, the line is `Version: 184`, because the logs do not name the old version. If the log does not confirm a
+new version, it is `Version: unknown`.
+
 #### Telegram Failure Example
 
 ```text
@@ -1147,6 +1150,8 @@ Messages written to Windows Event Log use key=value format for machine-readabili
 ```text
 Server=MY-MEDOC-SERVER | Status=UPDATE_OK | FromVersion=11.02.183 | ToVersion=11.02.184 | UpdateStarted=28.10.2025 05:15:23 | UpdateCompleted=28.10.2025 05:17:20 | Duration=117 | CheckTime=28.10.2025 12:33:45
 ```
+
+For an update started by hand: `FromVersion=N/A | ToVersion=184`.
 
 #### Event Log Failure Example
 
@@ -1189,7 +1194,8 @@ Every call to `Test-UpdateOperationSuccess` returns an object with these fields:
 - **`ErrorId`** (MedocEventId enum): Numeric ID for categorizing the result (1000-1900+)
 - **Additional fields** (vary by status):
   - Success and Failed: `Success`, `FromVersion`, `ToVersion`, `TargetVersion` (last part only, e.g. `"186"`), `UpdateTime`,
-    `MarkerVersionConfirm`, `MarkerCompletionMarker`, `OperationFound`, `Reason`, `CheckpointTime`, `Warning`
+    `MarkerVersionConfirm`, `MarkerCompletionMarker`, `OperationFound`, `Reason`, `CheckpointTime`, `Warning`.
+    For an update started by hand, `FromVersion` is `$null`, and `ToVersion` is the last part of the version or `"unknown"`
   - NoUpdate: `Message`, `CheckpointTime`, `Warning`
   - Error: `Message` explaining what went wrong
 
@@ -1249,6 +1255,9 @@ Get-WinEvent -FilterHashtable @{
 
 - **Format**: `ezvit.{FromVersion}-{ToVersion}.upd`
 - **Example**: `ezvit.11.02.183-11.02.184.upd` → FromVersion: `11.02.183`, ToVersion: `11.02.184`
+
+The Planner logs do not name an update started by hand. Its version comes from the update log (`Версія програми - 184`), which only
+has the last part.
 
 See `Test-UpdateOperationSuccess` in [lib/MedocUpdateCheck.psm1](lib/MedocUpdateCheck.psm1).
 
@@ -1390,14 +1399,16 @@ Server=MY-MEDOC-SERVER | Status=UPDATE_FAILED | FromVersion=11.02.185 | ToVersio
 ### Overview
 
 The checkpoint mechanism prevents duplicate Telegram notifications when running the update
-check multiple times per day. Each update is reported once. Later runs send `NO UPDATE`.
+check multiple times per day. Each update is reported once. Later runs send `NO UPDATE`. A failed update is reported again only when
+there is something new: it finished later, or M.E.Doc or a person tried again.
 
 ### Checkpoint Mechanism
 
 1. The first run has no checkpoint, so it reads all log entries.
-2. Each run looks only for updates since the time in the checkpoint file.
+2. Each run looks only for updates since the time in the checkpoint file. For the update logs, the time of the last record of an
+   update counts. So an update that was still running at the last check is found again when it has finished.
 3. Each check sends the Telegram message, then saves how far the logs were understood: one second after the last M.E.Doc check
-   result. The time of the run does not matter.
+   result or the last record of the reported update, whichever is later. The time of the run does not matter.
 4. The checkpoint does not move if the check fails or the message is not delivered, and it stops before an unknown update record.
    A period without a result longer than 1.5 times `MaxUpdateCheckAgeHours` is named in the message. After that the checkpoint moves past it.
 5. A checkpoint in the future (wrong server clock) is ignored with a warning.
@@ -1409,10 +1420,11 @@ attempts fail, it logs Event ID 1401 and does not change the checkpoint, so the 
 
 | Run | Log contains | Checkpoint before | Telegram message | Checkpoint after |
 |---|---|---|---|---|
-| 23.10.2025 10:00 | Update at 05:00 | None | `UPDATE OK` | 23.10.2025 05:00:01 |
-| 23.10.2025 11:00 | The same update | 23.10.2025 05:00:01 | `NO UPDATE` | 23.10.2025 05:00:01 |
-| 24.10.2025 10:00 | New update at 03:00 | 23.10.2025 05:00:01 | `UPDATE OK` | 24.10.2025 03:00:01 |
-| 25.10.2025 10:00 | Nothing new | 24.10.2025 03:00:01 | `CHECK NOT RELIABLE` | 24.10.2025 03:00:01 |
+| 23.10.2025 10:00 | Update from 05:00 to 05:04 | None | `UPDATE OK` | 23.10.2025 05:04:01 |
+| 23.10.2025 11:00 | The same update | 23.10.2025 05:04:01 | `NO UPDATE` | 23.10.2025 05:04:01 |
+| 24.10.2025 10:00 | New update at 05:00, failed at 05:01 | 23.10.2025 05:04:01 | `UPDATE FAILED` | 24.10.2025 05:01:01 |
+| 25.10.2025 10:00 | Repeated by hand on 24.10.2025 from 12:00 to 12:05, quiet night | 24.10.2025 05:01:01 | `UPDATE OK` | 25.10.2025 05:00:01 |
+| 26.10.2025 10:00 | Nothing new | 25.10.2025 05:00:01 | `CHECK NOT RELIABLE` | 25.10.2025 05:00:01 |
 
 ### Configuration
 
@@ -1447,7 +1459,7 @@ The checkpoint file is simple text containing a single timestamp:
 ```
 
 - Format: `dd.MM.yyyy HH:mm:ss`
-- Updated after the Telegram message is sent, if the logs have a new M.E.Doc check result (see [Checkpoint Mechanism](#checkpoint-mechanism))
+- Updated after the Telegram message is sent, if the logs have a new M.E.Doc check result or update (see [Checkpoint Mechanism](#checkpoint-mechanism))
 - Created automatically on first run
 - Can be manually deleted to force reprocessing of old updates
 
@@ -1513,11 +1525,15 @@ Expected behavior in common situations:
 |---|---|---|---|
 | First run, both markers found | `UPDATE OK` | 1000 | 0 |
 | No new update since the checkpoint | `NO UPDATE` | 1001 | 0 |
+| Update started by hand, both markers found | `UPDATE OK` | 1000 | 0 |
+| Failed update succeeded after the last check | `UPDATE OK` | 1000 | 0 |
 | Update found, a marker is missing | `UPDATE FAILED` with the reason | 1302 | 2 |
 | Update found, no update log | `UPDATE FAILED` with the reason | 1201 | 2 |
 | Logs folder does not exist | `CHECK NOT RELIABLE` with the reason | 1101 | 1 |
 | Logs folder has no Planner log | `CHECK NOT RELIABLE` with the reason | 1200 | 1 |
+| A Planner log cannot be read, or an update log and nothing else shows an update | `CHECK NOT RELIABLE` with the reason | 1204 | 1 |
 | No fresh M.E.Doc check result, or changed logs | `CHECK NOT RELIABLE` with the reason | 1205 | 1 |
+| Changed Planner logs, but the update log shows an update | `UPDATE OK` or `UPDATE FAILED` with a `⚠️` line | 1000 or 1302 | 0 or 2 |
 | Checkpoint folder cannot be created | `CHECK NOT RELIABLE` with the reason | 1203 | 1 |
 | Wrong server name or Telegram settings | None | 1100 or 1101 | 1 |
 | Telegram is unreachable or rejects the request | None | 1401 | 1 |

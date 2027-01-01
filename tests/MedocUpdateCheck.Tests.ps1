@@ -2786,12 +2786,16 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
         }
 
         function Write-TestUpdateLog {
-            param([datetime]$Time, [string]$Version, [string]$ProcessId = '10003')
-            $stamp = $Time.ToString('dd.MM.yy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+            # Starts half a minute after $Time and ends five minutes after it
+            param([datetime]$Time, [string]$Version, [string]$ProcessId = '10003', [switch]$Unfinished)
+            $start, $middle, $end = 0.5, 4, 5 | ForEach-Object {
+                $Time.AddMinutes($_).ToString('dd.MM.yy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+            }
             Write-TestLog -Name "update=${ProcessId}_$($Time.ToString('yyyy-MM-dd')).log" -Lines @(
-                "$stamp.100 00000001 INFO    Початок роботи, операція `"Оновлення`""
-                "$stamp.200 00000001 INFO    Версія програми - $Version"
-                "$stamp.300 00000001 INFO    Завершення роботи, операція `"Оновлення`""
+                "$start.100 00000001 INFO    Початок роботи, операція `"Оновлення`""
+                "$middle.100 00000001 INFO    Встановлення компонентів"
+                if ($Version) { "$end.100 00000001 INFO    Версія програми - $Version" }
+                if (-not $Unfinished) { "$end.200 00000001 INFO    Завершення роботи, операція `"Оновлення`"" }
             )
         }
 
@@ -2830,12 +2834,11 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
         }
         Write-TestCheckpoint -Time $script:previousRun
 
-        # The previous night was quiet, and last night M.E.Doc was updated to 187
+        # The previous night was quiet. What happened last night is up to the test
         Write-TestLog -Name "Planner=10001_$($script:previousNight.ToString('yyyy-MM-dd')).log" -Lines @(
             Get-PlannerLine -Time $script:previousNight -Text 'Перевірка оновлення'
             Get-PlannerLine -Time $script:previousNight.AddSeconds(1) -Text 'Нові оновлення відсутні'
         )
-        Write-TestUpdateLog -Time $script:lastNight -Version '187'
 
         $script:telegramTexts = [System.Collections.Generic.List[string]]::new()
         Mock -ModuleName MedocUpdateCheck -CommandName Start-Sleep -MockWith { }
@@ -2848,6 +2851,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
 
     Context "An update in logs that are understood" {
         It "Should report the update and move the checkpoint" {
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
             Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine)
 
             $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
@@ -2919,6 +2923,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
             $first = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
             $first.EventId | Should -Be 1205
 
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
             Rename-Item (Join-Path $script:logsDir "Scheduler-10002.log") $script:plannerName
             $second = Invoke-MedocUpdateCheck -Config $script:checkConfig
 
@@ -2929,6 +2934,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
 
     Context "Updates next to logs that are not understood" {
         It "Should not hide an update when the checkpoint is in the future" {
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
             Write-TestCheckpoint -Time (Get-Date).AddDays(30)
             Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine)
 
@@ -2947,6 +2953,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
 
             $first = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
             $second = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
             Rename-Item (Join-Path $script:logsDir "Scheduler-10002.log") $script:plannerName
             $third = Invoke-MedocUpdateCheck -Config $script:checkConfig
 
@@ -3030,6 +3037,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
 
     Context "Other log lines about an update package" {
         It "Should report an update first and the unknown update line after it on the next run" {
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
             Write-TestLog -Name $script:plannerName -Lines @(
                 Get-UpdateNightLine
                 Get-PlannerLine -Time $script:lastNight.AddMinutes(10) -Text 'Отримання пакета ezvit.11.02.187-11.02.188.upd'
@@ -3045,6 +3053,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
         }
 
         It "Should accept another line about the same package after the update line" {
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
             Write-TestLog -Name $script:plannerName -Lines @(
                 Get-UpdateNightLine
                 Get-PlannerLine -Time $script:lastNight.AddMinutes(10) -Text 'Видалення файлу ezvit.11.02.186-11.02.187.upd'
@@ -3057,6 +3066,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
         }
 
         It "Should accept a line about a package that was already reported" {
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
             Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine)
             Invoke-MedocUpdateCheck -Config $script:checkConfig | Out-Null
             Write-TestLog -Name $script:plannerName -Lines @(
@@ -3070,6 +3080,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
         }
 
         It "Should not skip the first of two unknown update lines" {
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
             Write-TestLog -Name $script:plannerName -Lines @(
                 Get-UpdateNightLine
                 Get-PlannerLine -Time $script:lastNight.AddMinutes(10) -Text 'Отримання пакета ezvit.11.02.187-11.02.188.upd'
@@ -3135,6 +3146,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
         }
 
         It "Should use the last of two updates logged in the same second" {
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
             $quietLines = foreach ($minutes in 60..20) {
                 Get-PlannerLine -Time $script:lastNight.AddMinutes(-$minutes) -Text 'Нові оновлення відсутні'
             }
@@ -3166,6 +3178,496 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
         }
     }
 
+    Context "Updates that the nightly M.E.Doc check did not finish" {
+        BeforeAll {
+            $script:quiet = 'Нові оновлення відсутні'
+            $script:trigger187 = 'Завантаження оновлення ezvit.11.02.186-11.02.187.upd'
+
+            # One check as the scheduled task does it: $Hours after last night, with the checkpoint of the check before
+            function Invoke-TestCheck {
+                param([double]$Hours)
+                $check = Test-UpdateOperationSuccess -MedocLogsPath $script:logsDir -SinceTime $script:since -CheckTime $script:lastNight.AddHours($Hours) -ErrorAction SilentlyContinue
+                if ($check.CheckpointTime) { $script:since = $check.CheckpointTime }
+                return $check
+            }
+
+            function Invoke-WithUnreadableLog {
+                param([string]$Name, [scriptblock]$Action)
+                $logPath = (Get-Item (Join-Path $script:logsDir $Name)).FullName
+                # A lock on Windows, file permissions elsewhere
+                $lock = $null
+                if ($IsWindows) {
+                    $lock = [System.IO.File]::Open($logPath, 'Open', 'Read', 'None')
+                } else {
+                    chmod 000 $logPath
+                }
+
+                try {
+                    & $Action
+                } finally {
+                    if ($lock) { $lock.Dispose() } else { chmod 600 $logPath }
+                }
+            }
+        }
+
+        BeforeEach {
+            $script:since = $script:previousNight.AddSeconds(2)
+            # Quiet nights after last night. Tests can write another file for last night itself
+            Write-TestLog -Name "Planner=10011_$($script:lastNight.AddHours(24).ToString('yyyy-MM-dd')).log" -Lines @(
+                Get-PlannerLine -Time $script:lastNight.AddHours(24) -Text $script:quiet
+                Get-PlannerLine -Time $script:lastNight.AddHours(48) -Text $script:quiet
+            )
+        }
+
+        It "Should report an update installed by hand once" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:quiet)
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(-1) -Version '187'
+
+            $first = Invoke-MedocUpdateCheck -Config $script:checkConfig
+            $second = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $first.Outcome | Should -Be 'Success'
+            $script:telegramTexts[0] | Should -Match "UPDATE OK"
+            $script:telegramTexts[0] | Should -Match "Version: 187\n"
+            $script:telegramTexts[0] | Should -Match "Duration: 4 min 30 sec"
+            $script:telegramTexts[0] | Should -Not -Match "⚠️"
+            $second.Outcome | Should -Be 'NoUpdate'
+        }
+
+        It "Should report each update once when it runs several times a day" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:quiet)
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'NoUpdate'
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(4) -Version '187'
+
+            (Invoke-TestCheck -Hours 6).Status | Should -Be 'Success'
+            (Invoke-TestCheck -Hours 9).Status | Should -Be 'NoUpdate'
+            (Invoke-TestCheck -Hours 27).Status | Should -Be 'NoUpdate'
+        }
+
+        It "Should report UPDATE OK after a failed update was repeated, when <Name>" -TestCases @(
+            @{ Name = "the next check is on the next day"; Hours = 27 }
+            @{ Name = "the next check is on the same day"; Hours = 7 }
+            @{ Name = "one check was missed"; Hours = 51 }
+        ) {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            Write-TestUpdateLog -Time $script:lastNight -Version ''
+            $failed = Invoke-TestCheck -Hours 3
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(5) -Version '187' -ProcessId '10020'
+
+            $repeated = Invoke-TestCheck -Hours $Hours
+            $next = Invoke-TestCheck -Hours ($Hours + 1)
+
+            $failed.Status | Should -Be 'Failed'
+            $repeated.Status | Should -Be 'Success'
+            $repeated.FromVersion | Should -Be '11.02.186'
+            $repeated.ToVersion | Should -Be '11.02.187'
+            $repeated.Warning | Should -BeNullOrEmpty
+            $next.Status | Should -Be 'NoUpdate'
+        }
+
+        It "Should report UPDATE OK after an update that was still running at the first check" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            Write-TestUpdateLog -Time $script:lastNight -Version '' -Unfinished
+            $early = Invoke-TestCheck -Hours 0.07
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
+
+            $later = Invoke-TestCheck -Hours 27
+
+            $early.Status | Should -Be 'Failed'
+            $later.Status | Should -Be 'Success'
+            $later.ToVersion | Should -Be '11.02.187'
+        }
+
+        It "Should report UPDATE OK when the update finished in the same second as the early check" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            $start, $end = 1, 5 | ForEach-Object { $script:lastNight.AddMinutes($_).ToString('dd.MM.yy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture) }
+            $logName = "update=10003_$($script:lastNight.ToString('yyyy-MM-dd')).log"
+            $running = @(
+                "$start.100 00000001 INFO    Початок роботи, операція `"Оновлення`""
+                "$end.100 00000001 INFO    Встановлення компонентів"
+            )
+            Write-TestLog -Name $logName -Lines $running
+            (Invoke-TestCheck -Hours 0.1).Status | Should -Be 'Failed'
+            (Invoke-TestCheck -Hours 0.2).Status | Should -Be 'NoUpdate' -Because "nothing changed since the last check"
+
+            Write-TestLog -Name $logName -Lines @(
+                $running
+                "$end.700 00000001 INFO    Версія програми - 187"
+                "$end.800 00000001 INFO    Завершення роботи, операція `"Оновлення`""
+            )
+
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'Success'
+            (Invoke-TestCheck -Hours 4).Status | Should -Be 'NoUpdate'
+        }
+
+        It "Should report a failure when an update started by hand ends on the version installed by <Name>" -TestCases @(
+            @{ Name = "the nightly update"; Nightly = $true }
+            @{ Name = "an update started by hand"; Nightly = $false }
+        ) {
+            $text = if ($Nightly) { $script:trigger187 } else { $script:quiet }
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $text)
+            Write-TestUpdateLog -Time $script:lastNight.AddMinutes(1) -Version '187'
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'Success'
+            # A failed attempt in between must not hide the installed version
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(4) -Version '' -ProcessId '10020'
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(5) -Version '187' -ProcessId '10021'
+
+            $result = Invoke-TestCheck -Hours 27
+
+            $result.Status | Should -Be 'Failed'
+            $result.ToVersion | Should -Be 'unknown'
+        }
+
+        It "Should not blame a successful nightly update for a failed one started by hand soon after" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
+            Write-TestUpdateLog -Time $script:lastNight.AddMinutes(40) -Version '' -ProcessId '10020'
+
+            $result = Invoke-TestCheck -Hours 3
+
+            $result.Status | Should -Be 'Failed'
+            $result.FromVersion | Should -BeNullOrEmpty
+            $result.ToVersion | Should -Be 'unknown'
+        }
+
+        It "Should see an earlier update in the same log when <Name>" -TestCases @(
+            @{ Name = "the nightly update worked and the next one failed"; Nightly = $true; Version = '' }
+            @{ Name = "two updates by hand end on the same version"; Nightly = $false; Version = '187' }
+        ) {
+            $text = if ($Nightly) { $script:trigger187 } else { $script:quiet }
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $text)
+            $stamps = 1, 5, 60, 65 | ForEach-Object { $script:lastNight.AddMinutes($_).ToString('dd.MM.yy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture) }
+            Write-TestLog -Name "update_$($script:lastNight.ToString('yyyy-MM-dd')).log" -Lines @(
+                "$($stamps[0]).100 00000001 INFO    Початок роботи, операція `"Оновлення`""
+                "$($stamps[1]).100 00000001 INFO    Версія програми - 187"
+                "$($stamps[1]).200 00000001 INFO    Завершення роботи, операція `"Оновлення`""
+                "$($stamps[2]).100 00000001 INFO    Початок роботи, операція `"Оновлення`""
+                if ($Version) { "$($stamps[3]).100 00000001 INFO    Версія програми - $Version" }
+                "$($stamps[3]).200 00000001 INFO    Завершення роботи, операція `"Оновлення`""
+            )
+
+            $result = Invoke-TestCheck -Hours 3
+
+            $result.Status | Should -Be 'Failed'
+            $result.ToVersion | Should -Be 'unknown'
+        }
+
+        It "Should report one result for an update that finishes during the check" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            $start, $middle, $end = 1, 4, 5 | ForEach-Object { $script:lastNight.AddMinutes($_).ToString('dd.MM.yy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture) }
+            $script:raceLog = Join-Path $script:logsDir "update=10003_$($script:lastNight.ToString('yyyy-MM-dd')).log"
+            $running = @(
+                "$start.100 00000001 INFO    Початок роботи, операція `"Оновлення`""
+                "$middle.100 00000001 INFO    Встановлення компонентів"
+            )
+            $script:raceLines = [string[]]@(
+                $running
+                "$end.100 00000001 INFO    Версія програми - 187"
+                "$end.200 00000001 INFO    Завершення роботи, операція `"Оновлення`""
+            )
+            [System.IO.File]::WriteAllLines($script:raceLog, [string[]]$running, $script:encoding1251)
+            # M.E.Doc finishes the update while the script looks for the installed version
+            $script:realSearch = & (Get-Module MedocUpdateCheck) { ${function:Get-NewestUpdateOperation} }
+            Mock -ModuleName MedocUpdateCheck -CommandName Get-NewestUpdateOperation -MockWith {
+                if ($ConfirmedOnly) { [System.IO.File]::WriteAllLines($script:raceLog, $script:raceLines, $script:encoding1251) }
+                & $script:realSearch @PesterBoundParameters
+            }
+
+            $results = foreach ($hours in 0.1, 3, 4) { (Invoke-TestCheck -Hours $hours).Status }
+
+            $results | Should -Be @('Failed', 'Success', 'NoUpdate')
+        }
+
+        It "Should name an unreadable log of an earlier update that is needed for the result" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'Success'
+            # By hand on a later day, so that the unreadable log is older than the checkpoint
+            (Invoke-TestCheck -Hours 27).Status | Should -Be 'NoUpdate'
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(30) -Version '187' -ProcessId '10020'
+
+            $result = Invoke-WithUnreadableLog -Name 'update=10003_*' -Action { Invoke-TestCheck -Hours 51 }
+
+            $result.Warning | Should -Match "update=10003_"
+        }
+
+        It "Should report a failure when the first update of a new series stays on the old version" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text 'Завантаження оновлення ezvit.11.02.220-11.03.001.upd')
+            Write-TestUpdateLog -Time $script:lastNight -Version '220'
+
+            $result = Invoke-TestCheck -Hours 3
+
+            $result.Status | Should -Be 'Failed'
+            $result.FromVersion | Should -Be '11.02.220'
+            $result.ToVersion | Should -Be '11.03.001'
+        }
+
+        It "Should name the nightly version when the attempt by hand after it fails too" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            Write-TestUpdateLog -Time $script:lastNight -Version ''
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'Failed'
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(5) -Version '' -ProcessId '10020'
+
+            $result = Invoke-TestCheck -Hours 27
+
+            $result.Status | Should -Be 'Failed'
+            $result.ToVersion | Should -Be '11.02.187'
+        }
+
+        It "Should accept the first version of a new series after a failed nightly update" {
+            Write-TestLog -Name "Planner=10001_$($script:previousNight.ToString('yyyy-MM-dd')).log" -Lines (
+                Get-PlannerLine -Time $script:previousNight -Text 'Завантаження оновлення ezvit.11.02.219-11.02.220.upd')
+            Write-TestUpdateLog -Time $script:previousNight -Version '220' -ProcessId '10020'
+            $script:since = $script:previousNight.AddHours(1)
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text 'Завантаження оновлення ezvit.11.02.220-11.03.001.upd')
+            Write-TestUpdateLog -Time $script:lastNight -Version ''
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'Failed'
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(5) -Version '001' -ProcessId '10021'
+
+            $result = Invoke-TestCheck -Hours 27
+
+            $result.Status | Should -Be 'Success'
+            $result.ToVersion | Should -Be '11.03.001'
+        }
+
+        It "Should report a failed update only once" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            Write-TestUpdateLog -Time $script:lastNight -Version ''
+
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'Failed'
+            (Invoke-TestCheck -Hours 27).Status | Should -Be 'NoUpdate'
+        }
+
+        It "Should report an update started by hand that <Name>" -TestCases @(
+            @{ Name = "did not confirm a version"; Unfinished = $false }
+            @{ Name = "did not finish"; Unfinished = $true }
+        ) {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:quiet)
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(-1) -Version '' -Unfinished:$Unfinished
+
+            $first = Invoke-MedocUpdateCheck -Config $script:checkConfig
+            $second = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $first.Outcome | Should -Be 'UpdateFailed'
+            $first.EventId | Should -Be 1302
+            $script:telegramTexts[0] | Should -Match "Version: unknown\n"
+            $script:telegramTexts[0] | Should -Match "Reason: Missing required markers: Version confirmation"
+            $second.Outcome | Should -Be 'NoUpdate'
+        }
+
+        It "Should report the newest of several updates since the last check" {
+            # 187 at night, then 188 by hand
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(1) -Version '188' -ProcessId '10020'
+
+            $first = Invoke-TestCheck -Hours 3
+            $second = Invoke-TestCheck -Hours 4
+
+            $first.ToVersion | Should -Be '188'
+            $second.Status | Should -Be 'NoUpdate'
+        }
+
+        It "Should not use an update by hand for a later nightly update without a log" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(-20) -Version '186' -ProcessId '10020'
+
+            $result = Invoke-TestCheck -Hours 3
+
+            $result.Status | Should -Be 'Failed'
+            [int]$result.ErrorId | Should -Be 1201
+            $result.ToVersion | Should -Be '11.02.187'
+        }
+
+        It "Should report a failure when a repeated update ends on the old version" {
+            Write-TestLog -Name "Planner=10001_$($script:previousNight.ToString('yyyy-MM-dd')).log" -Lines (
+                Get-PlannerLine -Time $script:previousNight -Text 'Завантаження оновлення ezvit.11.02.185-11.02.186.upd')
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            Write-TestUpdateLog -Time $script:lastNight -Version ''
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'Failed'
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(5) -Version '186' -ProcessId '10020'
+
+            $repeated = Invoke-TestCheck -Hours 27
+
+            $repeated.Status | Should -Be 'Failed'
+            $repeated.ToVersion | Should -Be '11.02.187'
+            $repeated.Reason | Should -Match "Version confirmation"
+        }
+
+        It "Should name the version of a nightly update that fails after an early check" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            [int](Invoke-TestCheck -Hours 0.005).ErrorId | Should -Be 1201
+            Write-TestUpdateLog -Time $script:lastNight -Version ''
+
+            $later = Invoke-TestCheck -Hours 3
+
+            $later.Status | Should -Be 'Failed'
+            $later.FromVersion | Should -Be '11.02.186'
+            $later.ToVersion | Should -Be '11.02.187'
+        }
+
+        It "Should not name the last nightly version for a failed update started by hand hours later" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:trigger187)
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'Success'
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(5) -Version '' -ProcessId '10020'
+
+            $byHand = Invoke-TestCheck -Hours 27
+
+            $byHand.Status | Should -Be 'Failed'
+            $byHand.FromVersion | Should -BeNullOrEmpty
+            $byHand.ToVersion | Should -Be 'unknown'
+        }
+
+        It "Should name an update log that cannot be read next to a reported update" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:quiet)
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(5) -Version '187'
+            Write-TestUpdateLog -Time $script:lastNight.AddHours(7) -Version '' -ProcessId '10020'
+
+            # The log stays unreadable, but it is older than the second check
+            $result, $next = Invoke-WithUnreadableLog -Name 'update=10020_*' -Action {
+                Invoke-TestCheck -Hours 27
+                Invoke-TestCheck -Hours 51
+            }
+
+            $result.Status | Should -Be 'Success'
+            $result.Warning | Should -Match "update=10020_"
+            $next.Status | Should -Be 'NoUpdate'
+            $next.Warning | Should -BeNullOrEmpty
+        }
+
+        It "Should find an update log that starts after midnight" {
+            $midnight = $script:lastNight.Date
+            $script:since = $midnight.AddHours(-20)
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $midnight.AddSeconds(-5) -Text $script:trigger187)
+            Write-TestUpdateLog -Time $midnight -Version '187'
+
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $script:logsDir -SinceTime $script:since -CheckTime $midnight.AddHours(3)
+
+            $result.Status | Should -Be 'Success'
+            $result.ToVersion | Should -Be '11.02.187'
+
+            Write-TestUpdateLog -Time $midnight -Version '186'
+            $oldVersion = Test-UpdateOperationSuccess -MedocLogsPath $script:logsDir -SinceTime $script:since -CheckTime $midnight.AddHours(3)
+
+            $oldVersion.Status | Should -Be 'Failed'
+            $oldVersion.ToVersion | Should -Be '11.02.187'
+        }
+
+        It "Should read each update from a log with several updates" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:quiet)
+            $day = $script:lastNight.AddHours(1)
+            $stamps = 0, 5, 30, 35 | ForEach-Object { $day.AddMinutes($_).ToString('dd.MM.yy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture) }
+            $logName = "update_$($day.ToString('yyyy-MM-dd')).log"
+            $firstUpdate = @(
+                "$($stamps[0]).100 00000001 INFO    Початок роботи, операція `"Оновлення`""
+                "$($stamps[1]).100 00000001 INFO    Версія програми - 187"
+                "$($stamps[1]).200 00000001 INFO    Завершення роботи, операція `"Оновлення`""
+            )
+
+            Write-TestLog -Name $logName -Lines $firstUpdate
+            (Invoke-TestCheck -Hours 1.2).ToVersion | Should -Be '187'
+
+            # The log grows, and the second update does not confirm a version
+            Write-TestLog -Name $logName -Lines @(
+                $firstUpdate
+                "$($stamps[2]).100 00000001 INFO    Початок роботи, операція `"Оновлення`""
+                "$($stamps[3]).100 00000001 INFO    Завершення роботи, операція `"Оновлення`""
+            )
+            $second = Invoke-TestCheck -Hours 3
+            $second.Status | Should -Be 'Failed'
+            $second.UpdateStartTime | Should -BeGreaterThan $day.AddMinutes(29)
+        }
+
+        It "Should read the start time from a log with <Name> line endings" -TestCases @(
+            @{ Name = "Windows"; LineEnd = "`r`n" }
+            @{ Name = "Unix"; LineEnd = "`n" }
+        ) {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:quiet)
+            $day = $script:lastNight.AddHours(1)
+            $stamps = 0, 10, 15 | ForEach-Object { $day.AddMinutes($_).ToString('dd.MM.yy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture) }
+            $text = @(
+                "$($stamps[0]).100 00000001 INFO    Початок роботи, операція `"Розпакування`""
+                "$($stamps[1]).100 00000001 INFO    Початок роботи, операція `"Оновлення`""
+                "$($stamps[2]).100 00000001 INFO    Версія програми - 187"
+                "$($stamps[2]).200 00000001 INFO    Завершення роботи, операція `"Оновлення`""
+            ) -join $LineEnd
+            [System.IO.File]::WriteAllText((Join-Path $script:logsDir "update_$($day.ToString('yyyy-MM-dd')).log"), $text, $script:encoding1251)
+
+            $result = Invoke-TestCheck -Hours 3
+
+            $result.Status | Should -Be 'Success'
+            $result.UpdateDuration | Should -Be 300
+        }
+
+        It "Should name an unknown Planner line before a finished update only once" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text 'Отримання пакета ezvit.11.02.186-11.02.187.upd')
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
+
+            $first = Invoke-TestCheck -Hours 3
+            $second = Invoke-TestCheck -Hours 27
+
+            $first.Status | Should -Be 'Success'
+            $first.Warning | Should -Match "Unknown update record"
+            $second.Status | Should -Be 'NoUpdate'
+            $second.Warning | Should -BeNullOrEmpty
+        }
+
+        It "Should not take other update phases for an update" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:quiet)
+            $stamp = $script:lastNight.ToString('dd.MM.yy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+            Write-TestLog -Name "update=10020_$($script:lastNight.ToString('yyyy-MM-dd')).log" -Lines @(
+                "$stamp.100 00000001 INFO    Початок роботи, операція `"Оновлення update.exe`""
+                "$stamp.200 00000001 INFO    Завершення роботи, операція `"Оновлення update.exe`""
+            )
+
+            (Invoke-TestCheck -Hours 3).Status | Should -Be 'NoUpdate'
+        }
+
+        It "Should not report an old update on the first run when <Name>" -TestCases @(
+            @{ Name = "the Planner logs do not go back that far"; Planner = $true; Expected = 'NoUpdate' }
+            @{ Name = "there is no M.E.Doc check result at all"; Planner = $false; Expected = 'Error' }
+        ) {
+            Remove-Item (Join-Path $script:logsDir 'Planner=*')
+            $line = if ($Planner) { $script:quiet } else { 'Перевірка оновлення' }
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $line)
+            Write-TestUpdateLog -Time $script:lastNight.AddDays(-40) -Version '187'
+            $script:since = $null
+
+            $result = Invoke-TestCheck -Hours 3
+
+            $result.Status | Should -Be $Expected
+            $result.Warning | Should -BeNullOrEmpty
+        }
+
+        It "Should report the update and the problem when the Planner logs are not understood" {
+            Write-TestLog -Name "Scheduler-10002.log" -Lines (Get-UpdateNightLine)
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
+
+            $first = Invoke-MedocUpdateCheck -Config $script:checkConfig
+            $second = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $first.Outcome | Should -Be 'Success'
+            $script:telegramTexts[0] | Should -Match "UPDATE OK"
+            $script:telegramTexts[0] | Should -Match "⚠️ No M\.E\.Doc update check result"
+            $second.EventId | Should -Be 1205
+        }
+
+        It "Should return an error when an update log cannot be read and there is no other result" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text $script:quiet)
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
+
+            $result = Invoke-WithUnreadableLog -Name 'update=*' -Action {
+                Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+            }
+
+            $result.EventId | Should -Be 1204
+            $script:telegramTexts[0] | Should -Match "CHECK NOT RELIABLE"
+            $script:telegramTexts[0] | Should -Match "update=10003_"
+            Get-TestCheckpoint | Should -Be $script:checkpointText
+        }
+    }
+
     Context "No false warnings" {
         BeforeEach {
             $script:quietNight = @(
@@ -3190,6 +3692,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
         ) {
             $lines = if ($Update) { Get-UpdateNightLine } else { $script:quietNight }
             Write-TestLog -Name $script:plannerName -Lines $lines
+            if ($Update) { Write-TestUpdateLog -Time $script:lastNight -Version '187' }
             Invoke-MedocUpdateCheck -Config $script:checkConfig | Out-Null
 
             $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
@@ -3333,6 +3836,7 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
         }
 
         It "Should not send a second message when an error follows a sent result" {
+            Write-TestUpdateLog -Time $script:lastNight -Version '187'
             Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine)
             Mock -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -MockWith { throw "Event Log broke" } -ParameterFilter { [int]$EventId -eq 1000 }
 

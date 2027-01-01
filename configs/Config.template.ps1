@@ -80,7 +80,7 @@ $config = @{
 
     # ==================== OPTIONAL SETTINGS ====================
 
-    # Checkpoint file path (stores up to what time the logs were checked, for duplicate prevention)
+    # Checkpoint file path (stores up to what time the logs were checked, so each update is reported once)
     # DEFAULT: Auto-generated in $env:ProgramData\MedocUpdateCheck\checkpoints\
     #   - Filename: last_run_{SANITIZED_SERVERNAME}.txt
     #   - Example: last_run_SERVER-01.txt
