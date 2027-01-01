@@ -73,7 +73,7 @@ The system validates update success by checking for **2 critical markers** in th
 
 - ✅ **SUCCESS:** Both markers V AND C present
 - ❌ **FAILED:** Either marker V OR C missing (operation detected but incomplete)
-- ℹ️ **NO UPDATE:** The Planner logs have a fresh M.E.Doc check result and no update trigger (no operation to evaluate)
+- ℹ️ **NO UPDATE:** The Planner logs have a fresh M.E.Doc check result and no update trigger, and the update logs have no new operation
 
 ---
 
@@ -330,6 +330,7 @@ Must distinguish `операція "Оновлення"` from
 - NO UPDATE: 1001
 - UNREADABLE LOG: 1204 (tested via direct unit tests, not file-based scenarios)
 - UNKNOWN OR OLD PLANNER LOGS: 1205 (tested with logs generated relative to the current time)
+- UPDATES STARTED BY HAND OR FINISHED LATER: 1000 or 1302 (tested with logs generated relative to the current time)
 
 ---
 

@@ -141,7 +141,12 @@ function Format-UpdateTelegramMessage {
         if ($UpdateResult.Status -eq "NoUpdate") {
             # NO UPDATE case: Informational message
             return "ℹ️ NO UPDATE | $ServerName$warningStr`nChecked: $CheckTime"
-        } elseif ($UpdateResult.Success) {
+        }
+
+        # The logs do not name the old version of an update that was started by hand
+        $versionStr = $UpdateResult.FromVersion ? "$($UpdateResult.FromVersion) → $($UpdateResult.ToVersion)" : $UpdateResult.ToVersion
+
+        if ($UpdateResult.Success) {
             # SUCCESS case: Clean message (no flags shown)
             $durationStr = ""
             if ($UpdateResult.UpdateDuration) {
@@ -153,13 +158,13 @@ function Format-UpdateTelegramMessage {
             $startTimeStr = if ($UpdateResult.UpdateStartTime) { $UpdateResult.UpdateStartTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
             $endTimeStr = if ($UpdateResult.UpdateEndTime) { $UpdateResult.UpdateEndTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
 
-            return "✅ UPDATE OK | $ServerName`nVersion: $($UpdateResult.FromVersion) → $($UpdateResult.ToVersion)`nStarted: $startTimeStr`nCompleted: $endTimeStr$durationStr$warningStr`nChecked: $CheckTime"
+            return "✅ UPDATE OK | $ServerName`nVersion: $versionStr`nStarted: $startTimeStr`nCompleted: $endTimeStr$durationStr$warningStr`nChecked: $CheckTime"
         } else {
             # FAILURE case: Generic failure message without marker details
             $startTimeStr = if ($UpdateResult.UpdateStartTime) { $UpdateResult.UpdateStartTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
             $failedTimeStr = if ($UpdateResult.UpdateEndTime) { $UpdateResult.UpdateEndTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
 
-            return "❌ UPDATE FAILED | $ServerName`nVersion: $($UpdateResult.FromVersion) → $($UpdateResult.ToVersion)`nStarted: $startTimeStr`nFailed at: $failedTimeStr`nReason: $($UpdateResult.Reason)$warningStr`nChecked: $CheckTime"
+            return "❌ UPDATE FAILED | $ServerName`nVersion: $versionStr`nStarted: $startTimeStr`nFailed at: $failedTimeStr`nReason: $($UpdateResult.Reason)$warningStr`nChecked: $CheckTime"
         }
     } else {
         return "⚠️ CHECK NOT RELIABLE | $ServerName`nReason: $(Get-CheckErrorReason -UpdateResult $UpdateResult)`nChecked: $CheckTime"
@@ -207,13 +212,13 @@ function Format-UpdateEventLogMessage {
             # SUCCESS case: Full details, no flag details
             $startTimeStr = if ($UpdateResult.UpdateStartTime) { $UpdateResult.UpdateStartTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
             $endTimeStr = if ($UpdateResult.UpdateEndTime) { $UpdateResult.UpdateEndTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
-            return "Server=$ServerName | Status=UPDATE_OK | FromVersion=$($UpdateResult.FromVersion) | ToVersion=$($UpdateResult.ToVersion) | UpdateStarted=$startTimeStr | UpdateCompleted=$endTimeStr | Duration=$($UpdateResult.UpdateDuration)$warningStr | CheckTime=$CheckTime"
+            return "Server=$ServerName | Status=UPDATE_OK | FromVersion=$($UpdateResult.FromVersion ?? 'N/A') | ToVersion=$($UpdateResult.ToVersion) | UpdateStarted=$startTimeStr | UpdateCompleted=$endTimeStr | Duration=$($UpdateResult.UpdateDuration)$warningStr | CheckTime=$CheckTime"
         } else {
             # FAILURE case: Include marker details for automated alerting, include reason
             $startTime = if ($UpdateResult.UpdateStartTime) { $UpdateResult.UpdateStartTime.ToString('dd.MM.yyyy HH:mm:ss') } else { "N/A" }
             $markerDetails = "MarkerV=$($UpdateResult.MarkerVersionConfirm) | MarkerC=$($UpdateResult.MarkerCompletionMarker) | OpFound=$($UpdateResult.OperationFound)"
 
-            return "Server=$ServerName | Status=UPDATE_FAILED | FromVersion=$($UpdateResult.FromVersion) | ToVersion=$($UpdateResult.ToVersion) | UpdateStarted=$startTime | $markerDetails | Reason=$($UpdateResult.Reason)$warningStr | CheckTime=$CheckTime"
+            return "Server=$ServerName | Status=UPDATE_FAILED | FromVersion=$($UpdateResult.FromVersion ?? 'N/A') | ToVersion=$($UpdateResult.ToVersion) | UpdateStarted=$startTime | $markerDetails | Reason=$($UpdateResult.Reason)$warningStr | CheckTime=$CheckTime"
         }
     } else {
         return "Server=$ServerName | Status=CHECK_NOT_RELIABLE | Reason=$(Get-CheckErrorReason -UpdateResult $UpdateResult) | CheckTime=$CheckTime"
@@ -557,6 +562,135 @@ function Find-UpdateLogFile {
     return @{ Status = "NotFound" }
 }
 
+function Get-NewestUpdateOperation {
+    <#
+    .SYNOPSIS
+        Finds the newest update in the update logs, whoever started it
+
+    .DESCRIPTION
+        The Planner logs only name updates started by the nightly M.E.Doc check. The update logs also hold
+        updates started by hand, and show when an update finished after it was reported as failed.
+
+    .PARAMETER MedocLogsPath
+        Directory containing the update logs (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log)
+
+    .PARAMETER Since
+        Ignore updates whose last record is older. An unfinished update with a last record at exactly this
+        time was already reported and is ignored too
+
+    .PARAMETER CheckTime
+        Ignore updates whose last record is newer (wrong server clock)
+
+    .PARAMETER ConfirmedOnly
+        Ignore updates that did not finish or did not confirm a version
+
+    .PARAMETER Encoding
+        System.Text.Encoding object for reading log files
+
+    .OUTPUTS
+        Hashtable with the following keys:
+        - Operation: $null, or the newest update with Path, Content, Start, End (time of its last record), IsFinished,
+          Version (last part, e.g. "187", or $null if the log does not confirm one) and Build (the same as a number)
+        - ReadErrorPath, ReadErrorMessage: a log that was written since $Since and could not be read, otherwise $null
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$MedocLogsPath,
+
+        [Parameter(Mandatory = $true)]
+        [datetime]$Since,
+
+        [Parameter(Mandatory = $true)]
+        [datetime]$CheckTime,
+
+        [Parameter(Mandatory = $true)]
+        [System.Text.Encoding]$Encoding,
+
+        [switch]$ConfirmedOnly
+    )
+
+    $newest = $null
+    $readErrorPath = $null
+    $readErrorMessage = $null
+
+    # The date in the name is the start date, so an update can end on the next day
+    $files = Get-ChildItem -Path $MedocLogsPath -Filter 'update*.log' -File -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            $fileDate = [datetime]::MinValue
+            if ($_.Name -match '^update(?:=\d+)?_(\d{4}-\d{2}-\d{2})\.log$' -and
+                [datetime]::TryParseExact($matches[1], 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture,
+                    [System.Globalization.DateTimeStyles]::None, [ref]$fileDate) -and
+                $fileDate -ge $Since.Date.AddDays(-1)) {
+                [pscustomobject]@{ Path = $_.FullName; Date = $fileDate; Written = $_.LastWriteTime -gt $_.CreationTime ? $_.LastWriteTime : $_.CreationTime }
+            }
+        } | Sort-Object Date, Path -Descending
+
+    foreach ($file in $files) {
+        # Files are sorted from new to old: the rest cannot hold a newer update
+        if ($newest -and $file.Date -lt $newest.End.Date.AddDays(-1)) { break }
+
+        try {
+            $content = Get-Content -LiteralPath $file.Path -Encoding $Encoding -Raw -ErrorAction Stop
+        } catch {
+            # An older log was already named by the check that could not read it
+            if ($file.Written -ge $Since) {
+                $readErrorPath = $file.Path
+                $readErrorMessage = $_.Exception.Message
+            }
+            continue
+        }
+        if (-not $content) { continue }
+
+        # Newest update first. The next round looks at the text before this one
+        while ($content) {
+            $found = Find-LastUpdateOperation -UpdateLogContent $content
+            if (-not $found.Found) { break }
+
+            # Go back to the beginning of the first line, which holds its time. A [char] is compared exactly,
+            # a string search depends on the system culture
+            $blockStart = $content.LastIndexOf([char]"`n", $found.StartPosition) + 1
+            $block = $content.Substring($blockStart, $found.EndPosition - $blockStart)
+            $content = $content.Substring(0, $blockStart)
+
+            $times = @(
+                foreach ($match in [regex]::Matches($block, '(?m)^(\d{2}\.\d{2}\.\d{2})\s+(\d{1,2}:\d{2}:\d{2})')) {
+                    $time = [datetime]::MinValue
+                    if ([datetime]::TryParseExact("$($match.Groups[1].Value) $($match.Groups[2].Value)", 'dd.MM.yy H:mm:ss',
+                            [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$time)) {
+                        $time
+                    }
+                }
+            )
+            if ($times.Count -eq 0 -or $times[-1] -gt $CheckTime) { continue }
+            if ($times[-1] -lt $Since -or ($newest -and $times[-1] -le $newest.End)) { break }
+
+            $isFinished = $block.Contains('Завершення роботи, операція "Оновлення"')
+            if (-not $isFinished -and $times[-1] -eq $Since) { break }
+
+            $versions = [regex]::Matches($block, 'Версія\s+програми\s*-\s*(\d+)\b')
+            $version = $versions.Count -gt 0 ? $versions[-1].Groups[1].Value : $null
+            if ($ConfirmedOnly -and -not ($isFinished -and $version)) { continue }
+
+            $newest = [pscustomobject]@{
+                Path       = $file.Path
+                Content    = $block
+                Start      = $times[0]
+                End        = $times[-1]
+                IsFinished = $isFinished
+                Version    = $version
+                Build      = $version ? $version -as [int] : $null
+            }
+            break
+        }
+    }
+
+    return @{
+        Operation        = $newest
+        ReadErrorPath    = $readErrorPath
+        ReadErrorMessage = $readErrorMessage
+    }
+}
+
 # Planner logs since about 03.04.2026: Planner=PID_YYYY-MM-DD.log
 $plannerPidLogPattern = '^Planner=\d+_\d{4}-\d{2}-\d{2}\.log$'
 
@@ -598,7 +732,7 @@ function Get-UnknownPlannerLogHint {
 function Test-UpdateOperationSuccess {
     <#
     .SYNOPSIS
-        Detects M.E.Doc update in the Planner logs and validates success via update log file
+        Finds the newest M.E.Doc update in the Planner logs and the update logs, and validates its success
         (supports both update_YYYY-MM-DD.log and update=PID_YYYY-MM-DD.log formats)
 
     .PARAMETER MedocLogsPath
@@ -628,10 +762,11 @@ function Test-UpdateOperationSuccess {
         - Warning: Why an update may be missing (a period without records or with unknown ones), otherwise $null
         Success and Failed add:
         - Success: $true if validation passed
-        - FromVersion: Starting version (e.g., "11.02.183")
-        - ToVersion: Target version (e.g., "11.02.184")
+        - FromVersion: Starting version (e.g., "11.02.183"), or $null for an update started by hand
+        - ToVersion: Target version (e.g., "11.02.184"). For an update started by hand only the last part
+          (e.g., "184"), or "unknown"
         - TargetVersion: Last part of ToVersion (e.g., "184"), used to match the version marker
-        - UpdateTime: Timestamp when update was detected in the Planner logs
+        - UpdateTime: When the Planner logs name this version, or UpdateStartTime if they do not
         - UpdateStartTime: When update process started (from update log)
         - UpdateEndTime: When update process completed (from update log)
         - UpdateDuration: Duration in seconds
@@ -645,18 +780,21 @@ function Test-UpdateOperationSuccess {
         Strategy: Dual-log validation
         1. Detect the latest update trigger in the Planner logs: "Завантаження оновлення ezvit.X.X.X-X.X.X.upd"
         2. Extract target version from update filename
-        3. Find and parse update log (FAILURE if missing, ERROR if unreadable)
+        3. Find and parse the newest update log (FAILURE if missing, ERROR if unreadable)
         4. Verify both required markers:
            - Version confirmation: Версія програми - {TARGET_VERSION}
            - Completion marker: Завершення роботи, операція "Оновлення"
         5. Return SUCCESS only if both markers present, otherwise FAILURE
 
+        The Planner logs only name updates started by the nightly M.E.Doc check. If the update logs have a newer
+        update, that one is validated instead: it was started by hand, or repeated after a failure.
+
         M.E.Doc checks for updates every night and logs the result: a downloaded package, or
         "Нові оновлення відсутні". NoUpdate needs such a fresh result. Without it the check returns ERROR,
         because a new log name, format, encoding or text looks the same as a quiet night.
 
-        CheckpointTime follows the check results in the logs, not the time of the run. It stops at an
-        unknown update record. A period without results longer than 1.5 x MaxUpdateCheckAgeHours is named in
+        CheckpointTime follows the check results and the reported update in the logs, not the time of the run.
+        It stops at an unknown update record after them. A period without results longer than 1.5 x MaxUpdateCheckAgeHours is named in
         Warning, so save CheckpointTime only after Warning was delivered.
     #>
     param(
@@ -810,19 +948,45 @@ function Test-UpdateOperationSuccess {
         $problem += Get-UnknownPlannerLogHint -MedocLogsPath $MedocLogsPath -Since $oldestValidCheck
     }
 
-    if (-not $trigger -and $problem) {
-        Write-Error $problem
-        return @{
-            Status  = "Error"
-            ErrorId = [MedocEventId]::PlannerLogUnrecognized
-            Message = $problem
+    # The newest update in the update logs. It can be newer than the trigger: started by hand, or finished
+    # after the last check. Without a checkpoint, do not look further back than the Planner logs do
+    $operation = $null
+    $operationSearch = $null
+    $operationsSince = $SinceTime ?? ($checkResults.Count -gt 0 ? $checkResults[0].Time : $null)
+    if ($operationsSince) {
+        $operationSearch = Get-NewestUpdateOperation -MedocLogsPath $MedocLogsPath -Since $operationsSince -CheckTime $CheckTime -Encoding $Encoding
+        $operation = $operationSearch.Operation
+    }
+
+    if (-not $trigger -and -not $operation) {
+        if ($problem) {
+            Write-Error $problem
+            return @{
+                Status  = "Error"
+                ErrorId = [MedocEventId]::PlannerLogUnrecognized
+                Message = $problem
+            }
+        }
+
+        # The log that cannot be read may hold an update
+        if ($operationSearch.ReadErrorPath) {
+            $errorMsg = "Error reading update log $($operationSearch.ReadErrorPath) with encoding $EncodingCodePage : $($operationSearch.ReadErrorMessage)`n"
+            $errorMsg += "$encodingTroubleshoot "
+            $errorMsg += "Ensure update log file is accessible and not locked by another process."
+            Write-Error $errorMsg
+            return @{
+                Status  = "Error"
+                ErrorId = [MedocEventId]::EncodingError
+                Message = $errorMsg
+            }
         }
     }
 
     # Follow the check results up to the newest one, or up to the first unknown record. Nights without a
     # result in between are named in the message. The checkpoint is saved only after that message is
     # delivered. Gaps before the update do not matter: M.E.Doc installs updates in order
-    $understoodUntil = if ($trigger) { $trigger.Time } elseif ($SinceTime) { $SinceTime } else { $lastUpdateCheckTime }
+    $reportedUntil = @($trigger.Time; $operation.End) | Where-Object { $_ } | Sort-Object | Select-Object -Last 1
+    $understoodUntil = $reportedUntil ?? $SinceTime ?? $lastUpdateCheckTime
     $gaps = [System.Collections.Generic.List[string]]::new()
     foreach ($checkResult in $checkResults) {
         if ($checkResult.Time -lt $understoodUntil) { continue }
@@ -838,11 +1002,19 @@ function Test-UpdateOperationSuccess {
         $problem = if ($problem) { "$problem $gapText" } else { $gapText }
     }
 
-    # One second is added because the next check includes records at exactly this time
-    $checkpointTime = if ($trigger -or $understoodUntil -ne $SinceTime) { $understoodUntil.AddSeconds(1) } else { $SinceTime }
+    # One second is added because the next check includes records at exactly this time. Not for an unfinished
+    # update: it can still finish within the same second
+    $isStillOpen = $operation -and -not $operation.IsFinished -and $understoodUntil -eq $operation.End -and $trigger.Time -ne $operation.End
+    $checkpointTime = if ($isStillOpen) {
+        $understoodUntil
+    } elseif ($reportedUntil -or $understoodUntil -ne $SinceTime) {
+        $understoodUntil.AddSeconds(1)
+    } else {
+        $SinceTime
+    }
 
     # If no update operation found
-    if (-not $trigger) {
+    if (-not $reportedUntil) {
         return @{
             Status         = "NoUpdate"
             ErrorId        = [MedocEventId]::NoUpdate
@@ -852,16 +1024,63 @@ function Test-UpdateOperationSuccess {
         }
     }
 
-    # Extract version: ezvit.11.02.185-11.02.186.upd → 185 and 186
-    $null = $trigger.Event -match $triggerPattern
-    $fromVersion = $matches['from']           # 11.02.185
-    $toVersion = $matches['to']               # 11.02.186
-    $targetVersionNum = $matches['target']    # 186 (last part only, used for marker validation)
-    $updateTime = $trigger.Time
+    # Phase 2: Use the newest update in the update logs, whoever started it. Without one since the trigger,
+    # locate the update log of the trigger, which may be missing or hold no readable times
+    $isOperationUsed = $operation -and (-not $trigger -or $operation.End -gt $trigger.Time)
+    $versionTrigger = $trigger
+    $newVersion = $null
+    $unreadableLogs = @($operationSearch.ReadErrorPath)
+    if ($isOperationUsed) {
+        $logFileResult = @{ Status = "Found"; Path = $operation.Path }
 
-    # Phase 2: Locate update log file (supports both old and new formats)
-    $updateLogDate = $updateTime.ToString('yyyy-MM-dd')
-    $logFileResult = Find-UpdateLogFile -MedocLogsPath $MedocLogsPath -UpdateLogDate $updateLogDate -Encoding $Encoding
+        # The version before this update. An update that does not raise it has failed
+        $installedSearch = Get-NewestUpdateOperation -MedocLogsPath $MedocLogsPath -Since $operation.Start.AddYears(-1) `
+            -CheckTime $operation.Start.AddSeconds(-1) -Encoding $Encoding -ConfirmedOnly
+        $installed = $installedSearch.Operation
+        $unreadableLogs += $installedSearch.ReadErrorPath
+        if (-not $installed -or $operation.Build -gt $installed.Build) { $newVersion = $operation.Version }
+
+        # As long as the version from the last trigger is not installed, the update must confirm it or a newer one
+        $versionTrigger = $checkResults | Where-Object { $_.IsTrigger -and $_.Time -le $operation.End } | Select-Object -Last 1
+        if ($versionTrigger) {
+            $null = $versionTrigger.Event -match $triggerPattern
+            $fromBuild = ([version]$matches['from']).Build
+            $triggerBuild = $versionTrigger.ToVersion.Build
+            # In a new series the old version has the higher number: 11.02.220 → 11.03.001
+            $isReached = { param($Build) $Build -ge $triggerBuild -and ($fromBuild -lt $triggerBuild -or $Build -lt $fromBuild) }
+
+            if ($installed -and $installed.End -ge $versionTrigger.Time -and (& $isReached $installed.Build)) {
+                $versionTrigger = $null
+            } elseif ($operation.Build -ne $triggerBuild -and (& $isReached $operation.Build)) {
+                $versionTrigger = $null
+                $newVersion = $operation.Version
+            }
+        }
+    } else {
+        $updateLogDate = $trigger.Time.ToString('yyyy-MM-dd')
+        $logFileResult = Find-UpdateLogFile -MedocLogsPath $MedocLogsPath -UpdateLogDate $updateLogDate -Encoding $Encoding
+    }
+
+    $unreadableLogs = @($unreadableLogs | Where-Object { $_ } | Split-Path -Leaf | Sort-Object -Unique)
+    if ($unreadableLogs.Count -gt 0) {
+        $readErrorText = "Could not read $($unreadableLogs -join ', '), so this result may be wrong. Check the M.E.Doc version by hand."
+        $problem = if ($problem) { "$problem $readErrorText" } else { $readErrorText }
+    }
+
+    if ($versionTrigger) {
+        # Extract version: ezvit.11.02.185-11.02.186.upd → 185 and 186
+        $null = $versionTrigger.Event -match $triggerPattern
+        $fromVersion = $matches['from']           # 11.02.185
+        $toVersion = $matches['to']               # 11.02.186
+        $targetVersionNum = $matches['target']    # 186 (last part only, used for marker validation)
+        $updateTime = $versionTrigger.Time
+    } else {
+        # Started by hand: the update log only holds the last part of the new version, if any
+        $fromVersion = $null
+        $toVersion = $newVersion ?? "unknown"
+        $targetVersionNum = $toVersion
+        $updateTime = $operation.Start
+    }
 
     if ($logFileResult.Status -eq "ReadError") {
         $failedPath = if ($logFileResult.Path) { $logFileResult.Path } else { Join-Path $MedocLogsPath "update_$updateLogDate.log" }
@@ -912,58 +1131,64 @@ function Test-UpdateOperationSuccess {
     # Phase 3: Parse update log and check for both markers
     # Update logs use a 2-digit year (DD.MM.YY)
     # Example: 23.10.25 10:30:15.100 00000001 INFO    Message
-
-    # Read update log with encoding error handling
-    try {
-        $updateLogLines = @(Get-Content $updateLogPath -Encoding $Encoding -ErrorAction Stop)
-    } catch {
-        $errorMsg = "Error reading update log $updateLogPath with encoding $EncodingCodePage : $_`n"
-        $errorMsg += "$encodingTroubleshoot "
-        $errorMsg += "Ensure update log file is accessible and not locked by another process."
-        Write-Error $errorMsg
-        return @{
-            Status  = "Error"
-            ErrorId = [MedocEventId]::EncodingError
-            Message = $errorMsg
-        }
-    }
-
-    # Convert to string for searching (handles both single line and array)
-    $updateLogContent = $updateLogLines -join "`n"
-
-    # Extract update log timestamps (start and end)
-    # Format: DD.MM.YY HH:MM:SS.MMM XXXXXXXX LEVEL message
-    # - Date: 2-digit year (23.10.25)
-    # - Time: HH:MM:SS with optional milliseconds (.MMM) - ignored in parsing
-    # - Log ID: XXXXXXXX (8 hex digits, e.g., 00000001)
-    # - Level: INFO/WARNING/ERROR (ignored in parsing)
-    # - Message: Event description
     $updateStartTime = $null
     $updateEndTime = $null
 
-    # Find first and last timestamps in the update log
-    # Searches for first and last lines matching the 2-digit year format
-    if ($updateLogLines.Count -gt 0) {
-        for ($i = 0; $i -lt $updateLogLines.Count; $i++) {
-            $line = $updateLogLines[$i]
-            # Match timestamp: DD.MM.YY HH:MM:SS (2-digit year, not 4-digit)
-            # Milliseconds (.MMM) are not captured
-            # Log ID and LEVEL are ignored - only timestamp matters for duration calculation
-            if ($line -match '^(\d{2}\.\d{2}\.\d{2})\s+(\d{1,2}:\d{2}:\d{2})') {
-                try {
-                    $dateStr = $matches[1]      # DD.MM.YY
-                    $timeStr = $matches[2]      # HH:MM:SS
-                    $timestampStr = "$dateStr $timeStr"
-                    $timestamp = [DateTime]::ParseExact($timestampStr, 'dd.MM.yy H:mm:ss', $null)
+    if ($isOperationUsed) {
+        # Do not read the log again: M.E.Doc may have continued it, and the checkpoint belongs to this content
+        $updateLogContent = $operation.Content
+        $updateStartTime = $operation.Start
+        $updateEndTime = $operation.End
+    } else {
+        # Read update log with encoding error handling
+        try {
+            $updateLogLines = @(Get-Content $updateLogPath -Encoding $Encoding -ErrorAction Stop)
+        } catch {
+            $errorMsg = "Error reading update log $updateLogPath with encoding $EncodingCodePage : $_`n"
+            $errorMsg += "$encodingTroubleshoot "
+            $errorMsg += "Ensure update log file is accessible and not locked by another process."
+            Write-Error $errorMsg
+            return @{
+                Status  = "Error"
+                ErrorId = [MedocEventId]::EncodingError
+                Message = $errorMsg
+            }
+        }
 
-                    # Set first timestamp as start time
-                    if (-not $updateStartTime) {
-                        $updateStartTime = $timestamp
+        # Convert to string for searching (handles both single line and array)
+        $updateLogContent = $updateLogLines -join "`n"
+
+        # Extract update log timestamps (start and end)
+        # Format: DD.MM.YY HH:MM:SS.MMM XXXXXXXX LEVEL message
+        # - Date: 2-digit year (23.10.25)
+        # - Time: HH:MM:SS with optional milliseconds (.MMM) - ignored in parsing
+        # - Log ID: XXXXXXXX (8 hex digits, e.g., 00000001)
+        # - Level: INFO/WARNING/ERROR (ignored in parsing)
+        # - Message: Event description
+        # Find first and last timestamps in the update log
+        # Searches for first and last lines matching the 2-digit year format
+        if ($updateLogLines.Count -gt 0) {
+            for ($i = 0; $i -lt $updateLogLines.Count; $i++) {
+                $line = $updateLogLines[$i]
+                # Match timestamp: DD.MM.YY HH:MM:SS (2-digit year, not 4-digit)
+                # Milliseconds (.MMM) are not captured
+                # Log ID and LEVEL are ignored - only timestamp matters for duration calculation
+                if ($line -match '^(\d{2}\.\d{2}\.\d{2})\s+(\d{1,2}:\d{2}:\d{2})') {
+                    try {
+                        $dateStr = $matches[1]      # DD.MM.YY
+                        $timeStr = $matches[2]      # HH:MM:SS
+                        $timestampStr = "$dateStr $timeStr"
+                        $timestamp = [DateTime]::ParseExact($timestampStr, 'dd.MM.yy H:mm:ss', $null)
+
+                        # Set first timestamp as start time
+                        if (-not $updateStartTime) {
+                            $updateStartTime = $timestamp
+                        }
+                        # Keep updating end time to get the last one
+                        $updateEndTime = $timestamp
+                    } catch {
+                        continue
                     }
-                    # Keep updating end time to get the last one
-                    $updateEndTime = $timestamp
-                } catch {
-                    continue
                 }
             }
         }
@@ -1196,7 +1421,7 @@ function Invoke-MedocUpdateCheck {
         Checks the logs, sends the result to Telegram, then saves the checkpoint and writes the
         result to the Event Log. The checkpoint is saved only after Telegram accepted the message,
         so an update is not lost when Telegram cannot be reached. It holds the time up to which the
-        logs were understood.
+        logs were understood. A failed update that succeeds later is reported again as successful.
 
         If the check itself fails, it sends "CHECK NOT RELIABLE" and keeps the checkpoint, so the next
         run looks at the same period again. Only errors in the server name or the Telegram settings are
@@ -1220,7 +1445,7 @@ function Invoke-MedocUpdateCheck {
         [pscustomobject] with properties:
         - Outcome: 'Success' | 'NoUpdate' | 'UpdateFailed' | 'Error'
           * Success: Update confirmed with both markers
-          * NoUpdate: M.E.Doc checked for updates and found none since last run
+          * NoUpdate: M.E.Doc checked for updates and found none, and none was started by hand since last run
           * UpdateFailed: Update detected but validation failed (missing markers, version mismatch, or no update log)
           * Error: Configuration, I/O, or notification transport error, or logs that are too old or not understood
         - EventId: [int] from MedocEventId enum (for Event Log tracing)

@@ -440,6 +440,7 @@ finds no fresh M.E.Doc check result, or an update line without a readable time. 
 
 The old `Planner.log` can stay on disk after the switch, so read both Planner formats and use the newest
 trigger. Do not skip `Planner=PID` files by the date in their name: a file also holds lines written after midnight.
+For the same reason, an update log dated one day before the checkpoint can still hold a new update.
 
 ### Correct Regex Patterns
 

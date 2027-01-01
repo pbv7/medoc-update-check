@@ -24,7 +24,8 @@
 
 .PARAMETER ScheduleTime
     Time to run daily in format HH:MM (default: 08:00)
-    Choose a time at least two hours after M.E.Doc's own nightly update check
+    Choose a time at least two hours after M.E.Doc's own nightly update check. An earlier run can report an
+    unfinished update as failed. The next run then reports UPDATE OK
 
 .EXAMPLE
     .\Setup-ScheduledTask.ps1 -ConfigPath ".\configs\Config-MyServer.ps1"
