@@ -62,7 +62,7 @@ Each test scenario consists of a directory with `Planner.log` and optionally
 success-both-markers/                  - Both V and C markers present → SUCCESS
 failure-missing-version-marker/        - C present, V missing → FAILED
 failure-missing-completion-marker/     - V present, C missing (incomplete) → FAILED
-failure-no-update-detected/            - No operation found → NO UPDATE
+failure-no-update-detected/            - No operation found → NO UPDATE (pass -CheckTime, old logs give 1205)
 failure-no-update-log/                 - Planner shows update, no update log found (neither update_*.log nor update=*_*.log) → FAILED (UpdateLogMissing)
 failure-trailing-incomplete/           - Completed update followed by one that never finishes → FAILED
 success-new-format*/                   - Multi-phase update=PID files (three folders) → SUCCESS
@@ -191,6 +191,7 @@ All `MedocEventId` enum members can be referenced:
 [MedocEventId]::LogsDirectoryMissing        # 1202 - Logs directory disappeared during the run (a wrong path gives 1101)
 [MedocEventId]::CheckpointDirCreationFailed # 1203 - Checkpoint dir creation failed
 [MedocEventId]::EncodingError               # 1204 - Log file could not be read
+[MedocEventId]::PlannerLogUnrecognized      # 1205 - No fresh M.E.Doc check result, or an unknown update record
 [MedocEventId]::UpdateValidationFailed      # 1302 - Update validation failed (missing markers)
 [MedocEventId]::TelegramAPIError            # 1400 - Telegram reported a failure without an HTTP error
 [MedocEventId]::TelegramSendError           # 1401 - Telegram message send failed (network, bad token or chat ID)
@@ -434,7 +435,19 @@ function Get-Updates($SinceTime) {
 
 **Solution:** use the `$script:` prefix (see "Variable Scoping in Tests").
 
-### Pitfall 3: Test Data Encoding Mismatch
+### Pitfall 3: Old Test Logs Give Event ID 1205
+
+**Problem:** `NoUpdate` needs a fresh M.E.Doc check result, and the files in `tests/test-data/` are old.
+
+**Solution:** pass a time soon after the last log entry, or create logs with times relative to now:
+
+```powershell
+$result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
+```
+
+`Invoke-MedocUpdateCheck` always uses the current time. Mock `Get-Date` in the module to run it on old logs.
+
+### Pitfall 4: Test Data Encoding Mismatch
 
 **Problem:**
 
@@ -466,7 +479,7 @@ iconv -f UTF-8 -t WINDOWS-1251 sample-log.txt > sample-log.txt.tmp && mv sample-
 **Why PowerShell is preferred:** Works on all platforms (Windows, macOS, Linux) without
 external tool dependencies. The iconv approach requires the tool to be installed on the system.
 
-### Pitfall 4: Event Log Access on macOS/Linux
+### Pitfall 5: Event Log Access on macOS/Linux
 
 **Problem:**
 
@@ -479,7 +492,7 @@ Write-EventLogEntry -Message "Test"
 **Expected Behavior:** Warnings are normal and expected on non-Windows. Tests continue
 normally. This is not an error.
 
-### Pitfall 5: Pester Assertion Syntax
+### Pitfall 6: Pester Assertion Syntax
 
 **Problem:**
 

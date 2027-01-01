@@ -50,7 +50,10 @@ multi-phase):
 
 - ✅ **SUCCESS:** Both markers V AND C present
 - ❌ **FAILED:** Either marker V OR C missing (including incomplete/aborted operation blocks)
-- ℹ️ **NO UPDATE:** No update trigger in `Planner.log` since the last check
+- ℹ️ **NO UPDATE:** No update since the last check, and the Planner logs have a fresh result of M.E.Doc's own update check
+- ⚠️ **ERROR:** No such fresh result, or an unknown `.upd` record. Sent to Telegram as `CHECK NOT RELIABLE`
+
+Never return NO UPDATE only because nothing was found: a changed log name, format or encoding looks the same as a quiet day.
 
 ### Search Strategy
 
@@ -86,15 +89,17 @@ operation and reports the previous update as SUCCESS.
 | ✓ | ✓ | SUCCESS | Update verified with correct version |
 | ✗ | ✓ | FAILED | Operation completed but version not confirmed |
 | ✗ | ✗ | FAILED | Operation incomplete or missing completion marker |
-| (N/A) | (N/A) | NO UPDATE | No update trigger in `Planner.log` |
+| (N/A) | (N/A) | NO UPDATE | Fresh M.E.Doc check result in the Planner logs, no update |
+| (N/A) | (N/A) | ERROR | No fresh M.E.Doc check result, or an unknown update record |
 
 ### Outcomes & Event IDs
 
 - **SUCCESS** (1000): Both markers present
 - **FAILED** (1302): Missing marker(s)
 - **FAILED** (1201): Update triggered in `Planner.log`, but no update log contains the upgrade operation
-- **NO UPDATE** (1001): No update trigger in `Planner.log`
+- **NO UPDATE** (1001): Fresh M.E.Doc check result, no update
 - **ENCODING ERROR** (1204): File read error
+- **PLANNER LOG UNRECOGNIZED** (1205): No fresh M.E.Doc check result, or an unknown update record
 
 ## Project Structure
 
@@ -217,7 +222,7 @@ Key points:
 The `Invoke-MedocUpdateCheck` function returns structured results mapped to exit codes:
 
 - **0** — Normal completion (Success or NoUpdate)
-- **1** — Error (configuration, I/O, Telegram issues)
+- **1** — Error (configuration, I/O, Telegram issues, logs too old or not understood)
 - **2** — UpdateFailed (validation failure)
 
 ## Common Pitfalls

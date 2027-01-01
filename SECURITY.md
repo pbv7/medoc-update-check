@@ -358,6 +358,7 @@ M.E.Doc is Ukrainian enterprise accounting software. Its log files use Windows-1
 - `Успішне оновлення` (Successful update)
 
 **If encoding is wrong:** Cyrillic text appears garbled (boxes, question marks, mojibake) and script cannot parse log entries.
+The script then reports `CHECK NOT RELIABLE` (Event ID 1205).
 
 ### When You Need to Know This
 
@@ -570,6 +571,7 @@ These are not sensitive and are set in config files:
 | `ServerName` | Display name in messages | `"MY_SERVER"` | ✅ Yes (hybrid) |
 | `MedocLogsPath` | Path to M.E.Doc logs directory | `"D:\MedocSRV\LOG"` | ❌ No |
 | `LastRunFile` | Checkpoint location | Auto-created in ProgramData | ✅ Yes (auto) |
+| `MaxUpdateCheckAgeHours` | Age limit for the M.E.Doc update check result | `25` | ✅ Yes (default) |
 
 ---
 
@@ -666,14 +668,14 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 | ID | Level | Scenario | Meaning | Action |
 |---|---|---|---|---|
 | **1000** | Info | ✅ Success | Both required markers (V and C) confirmed | Monitor daily - normal |
-| **1001** | Info | ℹ️ No Update | No update in logs since checkpoint | Check next run |
+| **1001** | Info | ℹ️ No Update | M.E.Doc checked for updates and found none since the checkpoint | Check next run |
 
 #### Configuration Errors (1100-1199)
 
 | ID | Level | Scenario | Meaning | Action |
 |---|---|---|---|---|
 | **1100** | Error | ❌ Missing Key | Required config key absent | Compare your config with Config.template.ps1 |
-| **1101** | Error | ❌ Invalid Value | Invalid configuration value, including a `MedocLogsPath` that does not exist (Warning for an unsupported `EncodingCodePage`: the run continues with 1251) | Verify config key values |
+| **1101** | Error | ❌ Invalid Value | Invalid configuration value, including a `MedocLogsPath` that does not exist (Warning for an invalid `EncodingCodePage` or `MaxUpdateCheckAgeHours`: the run continues with the default) | Verify config key values |
 
 #### Environment/Filesystem Errors (1200-1299)
 
@@ -683,7 +685,8 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 | **1201** | Error | ❌ Update Log Missing | Update log not found (neither update_YYYY-MM-DD.log nor update=PID_YYYY-MM-DD.log) after update trigger | Check M.E.Doc logs directory |
 | **1202** | Error | ❌ Logs Dir Missing | M.E.Doc logs directory disappeared during the run (rare; a wrong path gives 1101) | Verify MedocLogsPath in config |
 | **1203** | Error | ❌ Checkpoint Dir Failed | Cannot create checkpoint directory in ProgramData | Check ProgramData permissions |
-| **1204** | Error | ❌ Encoding Error | Log file cannot be read (a wrong code page gives no error, only 1001) | Check file permissions and locks |
+| **1204** | Error | ❌ Encoding Error | Log file cannot be read (a wrong code page gives 1205) | Check file permissions and locks |
+| **1205** | Error | ❌ Planner Log Not Recognized | No fresh M.E.Doc update check result in the Planner logs, or an update record with an unknown text or version | Check that M.E.Doc ran its update check, then compare its log names and format with the README |
 
 #### Update Validation Failures (1300-1399)
 
@@ -717,6 +720,10 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 - **1001** on normal days (no update since the last check)
 - **1000** after a confirmed update
 
+Most errors also reach Telegram: a failed update (1201, 1302) as `UPDATE FAILED`, and a failed check (a wrong `MedocLogsPath`, 1200,
+1202-1205, 1900) as `CHECK NOT RELIABLE`. Errors in the server name, the Telegram settings, Telegram itself and the checkpoint file
+(1500) are only in the Event Log.
+
 **Alert on errors** - Event IDs 1100+:
 
 Configuration errors (1100-1199):
@@ -731,6 +738,7 @@ Filesystem errors (1200-1299):
 - **1202** - Logs directory disappeared during the run: Verify MedocLogsPath in config
 - **1203** - Checkpoint dir creation failed: Check ProgramData permissions
 - **1204** - Log file cannot be read: Check file permissions and locks
+- **1205** - Planner logs not recognized or too old: Check the M.E.Doc Planner, then its log names and format
 
 Update validation failures (1300-1399):
 
@@ -753,7 +761,7 @@ Unexpected errors (1900+):
 
 **Normal patterns** - Event ID 1001:
 
-- No update in logs since last check (normal, not an error)
+- M.E.Doc checked for updates and found none (normal, not an error)
 - Continue monitoring on next scheduled run
 
 **Query recent events (PowerShell 7+):**

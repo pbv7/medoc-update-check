@@ -80,7 +80,7 @@ $config = @{
 
     # ==================== OPTIONAL SETTINGS ====================
 
-    # Checkpoint file path (stores last run time for duplicate prevention)
+    # Checkpoint file path (stores up to what time the logs were checked, for duplicate prevention)
     # DEFAULT: Auto-generated in $env:ProgramData\MedocUpdateCheck\checkpoints\
     #   - Filename: last_run_{SANITIZED_SERVERNAME}.txt
     #   - Example: last_run_SERVER-01.txt
@@ -96,6 +96,13 @@ $config = @{
     #   - 65001 = UTF-8 (Unicode text)
     # CHANGE ONLY IF: Your M.E.Doc installation uses different encoding
     EncodingCodePage = 1251
+
+    # How old the newest M.E.Doc update check result may be, in hours
+    # M.E.Doc checks for updates every night and logs the result. Without a fresh result the script
+    # sends "CHECK NOT RELIABLE" instead of "NO UPDATE"
+    # DEFAULT: 25 (one day plus a small reserve)
+    # CHANGE ONLY IF: M.E.Doc on this server checks for updates less than once a day
+    # MaxUpdateCheckAgeHours = 25
 
     # Event Log source name (for Windows Event Viewer)
     # DEFAULT: "M.E.Doc Update Check"

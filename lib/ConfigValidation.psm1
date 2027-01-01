@@ -18,6 +18,10 @@
 $defaultCodePage = 1251
 $validCodePages = @($defaultCodePage, 65001, 1200)
 
+# M.E.Doc checks for updates once a day, so a result older than a day plus a small reserve means a missed check
+$defaultMaxUpdateCheckAgeHours = 25
+$maxUpdateCheckAgeHoursLimit = 720
+
 <#
 .SYNOPSIS
     Validates ServerName configuration parameter
@@ -182,6 +186,37 @@ function Test-EncodingCodePage {
 
 <#
 .SYNOPSIS
+    Validates MaxUpdateCheckAgeHours and gives the default for an invalid value
+
+.PARAMETER MaxUpdateCheckAgeHours
+    How old the newest M.E.Doc update check result may be, in hours
+
+.OUTPUTS
+    [hashtable] with properties:
+    - Valid: [bool] Always $true, because an invalid value is replaced by the default
+    - IsWarning: [bool] Whether the value is invalid and the default is used
+    - ErrorMessage: [string] Warning message
+    - DefaultValue: [int] Default number of hours
+#>
+function Test-MaxUpdateCheckAge {
+    param($MaxUpdateCheckAgeHours)
+
+    # -as returns $null for text that is not a number, instead of an exception
+    $hours = $MaxUpdateCheckAgeHours -as [int]
+    if ($null -eq $hours -or $hours -lt 1 -or $hours -gt $maxUpdateCheckAgeHoursLimit) {
+        return @{
+            Valid        = $true
+            IsWarning    = $true
+            ErrorMessage = "MaxUpdateCheckAgeHours '$MaxUpdateCheckAgeHours' is not valid (1 to $maxUpdateCheckAgeHoursLimit). Using default $defaultMaxUpdateCheckAgeHours instead."
+            DefaultValue = $defaultMaxUpdateCheckAgeHours
+        }
+    }
+
+    return @{ Valid = $true }
+}
+
+<#
+.SYNOPSIS
     Validates that a checkpoint directory can be created
 
 .PARAMETER CheckpointPath
@@ -223,5 +258,6 @@ Export-ModuleMember -Function @(
     'Test-BotToken',
     'Test-ChatId',
     'Test-EncodingCodePage',
+    'Test-MaxUpdateCheckAge',
     'Test-CheckpointPath'
-) -Variable @('defaultCodePage', 'validCodePages')
+) -Variable @('defaultCodePage', 'validCodePages', 'defaultMaxUpdateCheckAgeHours')

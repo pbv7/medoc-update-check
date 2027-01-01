@@ -20,6 +20,8 @@ BeforeAll {
     Import-Module -Force $modulePath
     $script:testDataDir = Join-Path $PSScriptRoot "test-data"
     $script:tempDirectories = @()
+    # NoUpdate needs a fresh M.E.Doc check result, so tests use the morning after the last one in the fixture
+    $script:noUpdateCheckTime = [datetime]'2025-10-26T08:00:00'
 }
 
 Describe "Test-UpdateOperationSuccess - Core Update Detection Function" {
@@ -188,7 +190,7 @@ Describe "Test-UpdateOperationSuccess - Core Update Detection Function" {
             $logsDir = Join-Path $script:testDataDir "failure-missing-version-marker"
 
             # Test with checkpoint AFTER the update
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -SinceTime ([DateTime]'2025-10-25')
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -SinceTime ([DateTime]'2025-10-24') -CheckTime ([DateTime]'2025-10-24T08:00:00')
 
             # Should return NoUpdate (checkpoint filtered out the update)
             $result.Status | Should -Be "NoUpdate"
@@ -198,7 +200,7 @@ Describe "Test-UpdateOperationSuccess - Core Update Detection Function" {
     Context "No update detected" {
         It "Should return NoUpdate status when no update is found" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             $result.Status | Should -Be "NoUpdate"
         }
@@ -207,7 +209,7 @@ Describe "Test-UpdateOperationSuccess - Core Update Detection Function" {
     Context "NoUpdate end-to-end scenario with real log fixtures" {
         It "Should correctly classify logs with no update operation" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             # Key outcome: NoUpdate status (not Success, not Failed)
             $result.Status | Should -Be "NoUpdate"
@@ -216,7 +218,7 @@ Describe "Test-UpdateOperationSuccess - Core Update Detection Function" {
 
         It "Should return appropriate message for no-update scenario" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             # Message should indicate no operation found
             $result.Message | Should -Match "No update operation"
@@ -224,7 +226,7 @@ Describe "Test-UpdateOperationSuccess - Core Update Detection Function" {
 
         It "Should use NoUpdate error ID (1001)" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             # NoUpdate uses ErrorId 1001 (different from Success 1000 and Failed 1302)
             [int]$result.ErrorId | Should -Be 1001
@@ -234,7 +236,7 @@ Describe "Test-UpdateOperationSuccess - Core Update Detection Function" {
             $noUpdateDir = Join-Path $script:testDataDir "failure-no-update-detected"
             $failedDir = Join-Path $script:testDataDir "failure-missing-version-marker"
 
-            $noUpdateResult = Test-UpdateOperationSuccess -MedocLogsPath $noUpdateDir
+            $noUpdateResult = Test-UpdateOperationSuccess -MedocLogsPath $noUpdateDir -CheckTime $script:noUpdateCheckTime
             $failedResult = Test-UpdateOperationSuccess -MedocLogsPath $failedDir
 
             # Different status values
@@ -247,7 +249,7 @@ Describe "Test-UpdateOperationSuccess - Core Update Detection Function" {
 
         It "Should handle NoUpdate in Telegram message formatting" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             $message = Format-UpdateTelegramMessage -UpdateResult $updateResult -ServerName "TEST-SERVER" -CheckTime "28.10.2025 22:33:26"
 
@@ -281,7 +283,7 @@ Describe "Test-UpdateOperationSuccess - Core Update Detection Function" {
 
             $checkpoint = [datetime]'2025-12-01T23:59:59'
 
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $tempLogs -SinceTime $checkpoint
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $tempLogs -SinceTime $checkpoint -CheckTime ([datetime]'2025-12-02T08:00:00')
 
             $result.Status | Should -Be "NoUpdate"
             $result.ErrorId | Should -Be ([MedocEventId]::NoUpdate)
@@ -479,7 +481,7 @@ Describe "Format-UpdateTelegramMessage - Telegram Notification Formatting" {
     Context "NoUpdate message formatting" {
         It "Should format no-update message with correct template" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             $message = Format-UpdateTelegramMessage -UpdateResult $updateResult -ServerName "TEST-SERVER" -CheckTime "28.10.2025 22:33:26"
 
@@ -491,7 +493,7 @@ Describe "Format-UpdateTelegramMessage - Telegram Notification Formatting" {
 
         It "Should NOT include version details in no-update message" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             $message = Format-UpdateTelegramMessage -UpdateResult $updateResult -ServerName "TEST-SERVER" -CheckTime "28.10.2025 22:33:26"
 
@@ -503,7 +505,7 @@ Describe "Format-UpdateTelegramMessage - Telegram Notification Formatting" {
 
         It "Should use informational emoji for no-update (not error emoji)" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $updateResult = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             $message = Format-UpdateTelegramMessage -UpdateResult $updateResult -ServerName "TEST-SERVER" -CheckTime "28.10.2025 22:33:26"
 
@@ -796,11 +798,17 @@ Describe "Message Formatting - Edge Cases" {
             $message | Should -Match "11\.02\.186"
         }
 
-        It "Should fallback to informational message when UpdateResult is null" {
-            $message = Format-UpdateTelegramMessage -UpdateResult $null -ServerName "TEST-SERVER" -CheckTime "01.01.2025 00:00:01"
+        It "Should say that the check is not reliable when <Name>" -TestCases @(
+            @{ Name = "UpdateResult is null"; UpdateResult = $null; Reason = "no result" }
+            @{ Name = "the status is unknown"; UpdateResult = @{ Status = "Other" }; Reason = "Other" }
+            @{ Name = "the check failed"; UpdateResult = @{ Status = "Error"; Message = "Example reason" }; Reason = "Example reason" }
+        ) {
+            $message = Format-UpdateTelegramMessage -UpdateResult $UpdateResult -ServerName "TEST-SERVER" -CheckTime "01.01.2025 00:00:01"
 
-            $message | Should -Match "NO UPDATE"
-            $message | Should -Match "TEST-SERVER"
+            $message | Should -Match "^⚠️ CHECK NOT RELIABLE \| TEST-SERVER"
+            $message | Should -Match "Reason: .*$Reason"
+            $message | Should -Match "Checked: 01\.01\.2025 00:00:01"
+            $message | Should -Not -Match "NO UPDATE|UPDATE FAILED"
         }
     }
 
@@ -848,11 +856,15 @@ Describe "Message Formatting - Edge Cases" {
             $message | Should -Match "OpFound="
         }
 
-        It "Should fallback to minimal message when UpdateResult is null" {
-            $message = Format-UpdateEventLogMessage -UpdateResult $null -ServerName "SRV" -CheckTime "01.01.2025 00:00:01"
+        It "Should say that the check is not reliable when <Name>" -TestCases @(
+            @{ Name = "UpdateResult is null"; UpdateResult = $null; Reason = "no result" }
+            @{ Name = "the status is unknown"; UpdateResult = @{ Status = "Other" }; Reason = "Other" }
+            @{ Name = "the check failed"; UpdateResult = @{ Status = "Error"; Message = "Example reason" }; Reason = "Example reason" }
+        ) {
+            $message = Format-UpdateEventLogMessage -UpdateResult $UpdateResult -ServerName "SRV" -CheckTime "01.01.2025 00:00:01"
 
-            $message | Should -Match "Status=NO_UPDATE"
-            $message | Should -Match "SRV"
+            $message | Should -Match "^Server=SRV \| Status=CHECK_NOT_RELIABLE \| Reason=.*$Reason"
+            $message | Should -Not -Match "NO_UPDATE|UPDATE_FAILED"
         }
     }
 }
@@ -1364,7 +1376,7 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
             $result = Invoke-MedocUpdateCheck -Config $script:eventLogConfig -ErrorAction SilentlyContinue
 
             $result.EventId | Should -Be ([MedocEventId]::PlannerLogMissing)
-            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -Times 1 -Exactly
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -Times 1 -Exactly -ParameterFilter { [int]$EventId -eq 1200 }
         }
 
         It "Should use the custom source when <Name>" -TestCases @(
@@ -1393,6 +1405,9 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
                 ChatId        = "12345"
                 LastRunFile   = Join-Path $tempDir "checkpoint.txt"
             }
+
+            # The fixture logs are from this day
+            Mock -ModuleName MedocUpdateCheck -CommandName Get-Date -MockWith { [datetime]'2025-10-23T12:00:00' }
 
             # Run 1: Telegram is down
             Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith { throw "Network failure" }
@@ -1442,6 +1457,7 @@ Describe "Invoke-MedocUpdateCheck - Main Orchestrator Function" {
                     MarkerCompletionMarker = $true
                     OperationFound       = $true
                     Reason               = if ($Status -eq "Success") { "Update completed successfully" } else { "Missing markers" }
+                    CheckpointTime       = [datetime]'2025-10-23T05:00:01'
                 }
             }
         }
@@ -1707,7 +1723,7 @@ Describe "Update Log File Discovery" {
 
         It "Should return null path for NoUpdate status" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             # NoUpdate means no update log needed
             $result.Status | Should -Be "NoUpdate"
@@ -1720,7 +1736,7 @@ Describe "Error Status Constants" {
     Context "Error ID mapping" {
         It "Should use NoUpdate error ID when no update detected" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             $result.ErrorId | Should -Be ([MedocEventId]::NoUpdate)
         }
@@ -1849,7 +1865,7 @@ Describe "Update Operation Flow - Integration" {
 
         It "Should detect and report no update scenarios" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             $result.Status | Should -Be "NoUpdate"
             $result.ErrorId | Should -Be ([MedocEventId]::NoUpdate)
@@ -2226,14 +2242,14 @@ Describe "Integration Tests - Comprehensive Marker-Based Detection Scenarios" {
     Context "Failure scenario: no update operation detected" {
         It "Should detect no-update when no update operation is in logs" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             $result.Status | Should -Be "NoUpdate"
         }
 
         It "Should handle no-update gracefully" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             # Result should be returned without errors
             $result | Should -Not -BeNullOrEmpty
@@ -2242,7 +2258,7 @@ Describe "Integration Tests - Comprehensive Marker-Based Detection Scenarios" {
 
         It "Should return empty version info when no operation detected" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             # Version info should be empty or null
             $result.FromVersion | Should -BeNullOrEmpty
@@ -2251,7 +2267,7 @@ Describe "Integration Tests - Comprehensive Marker-Based Detection Scenarios" {
 
         It "Should distinguish no-update from failed-update scenarios" {
             $logsDir = Join-Path $script:testDataDir "failure-no-update-detected"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime $script:noUpdateCheckTime
 
             # NoUpdate is distinct from Failed
             $result.Status | Should -Be "NoUpdate"
@@ -2640,7 +2656,7 @@ Describe "Test-UpdateOperationSuccess - Planner=PID_YYYY-MM-DD.log Format" {
 
         It "Should report NoUpdate when the checkpoint is after the newest trigger" {
             $logsDir = Join-Path $script:testDataDir "success-planner-multi-file"
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -SinceTime ([datetime]'2025-11-20T12:00:00')
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -SinceTime ([datetime]'2025-11-20T12:00:00') -CheckTime ([datetime]'2025-11-20T12:05:00')
 
             $result.Status | Should -Be "NoUpdate"
             $result.ErrorId | Should -Be ([MedocEventId]::NoUpdate)
@@ -2701,7 +2717,7 @@ Describe "Test-UpdateOperationSuccess - Planner=PID_YYYY-MM-DD.log Format" {
             $logsDir = Initialize-TempLogDirectory -Files @{
                 "Planner=10001_2025-11-20.log" = '20.11.25 05:10:00.200 00000010 WARNING Planner Нові оновлення відсутні'
             }
-            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -ErrorAction SilentlyContinue
+            $result = Test-UpdateOperationSuccess -MedocLogsPath $logsDir -CheckTime ([datetime]'2025-11-20T08:00:00')
 
             $result.Status | Should -Be "NoUpdate"
         }
@@ -2739,6 +2755,585 @@ Describe "Test-UpdateOperationSuccess - Planner=PID_YYYY-MM-DD.log Format" {
 
             $result.Status | Should -Be "Error"
             $result.ErrorId | Should -Be ([MedocEventId]::PlannerLogMissing)
+        }
+    }
+}
+
+Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
+
+    BeforeAll {
+        $script:encoding1251 = [System.Text.Encoding]::GetEncoding(1251)
+
+        function Get-PlannerLine {
+            param([datetime]$Time, [string]$Text, [string]$DateFormat = 'dd.MM.yy')
+            $stamp = $Time.ToString("$DateFormat HH:mm:ss", [System.Globalization.CultureInfo]::InvariantCulture)
+            return "$stamp.100 00000010 WARNING Planner $Text"
+        }
+
+        function Write-TestLog {
+            param([string]$Name, [string[]]$Lines, [System.Text.Encoding]$Encoding = $script:encoding1251)
+            [System.IO.File]::WriteAllLines((Join-Path $script:logsDir $Name), $Lines, $Encoding)
+        }
+
+        function Write-TestCheckpoint {
+            param([datetime]$Time)
+            $script:checkpointText = $Time.ToString('dd.MM.yyyy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+            [System.IO.File]::WriteAllText($script:checkConfig.LastRunFile, $script:checkpointText)
+        }
+
+        function Get-TestCheckpoint {
+            return [System.IO.File]::ReadAllText($script:checkConfig.LastRunFile).Trim()
+        }
+
+        function Write-TestUpdateLog {
+            param([datetime]$Time, [string]$Version, [string]$ProcessId = '10003')
+            $stamp = $Time.ToString('dd.MM.yy HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+            Write-TestLog -Name "update=${ProcessId}_$($Time.ToString('yyyy-MM-dd')).log" -Lines @(
+                "$stamp.100 00000001 INFO    Початок роботи, операція `"Оновлення`""
+                "$stamp.200 00000001 INFO    Версія програми - $Version"
+                "$stamp.300 00000001 INFO    Завершення роботи, операція `"Оновлення`""
+            )
+        }
+
+        # The Planner log of last night, with an update from 186 to 187
+        function Get-UpdateNightLine {
+            param(
+                [string]$DateFormat = 'dd.MM.yy',
+                [string]$Trigger = 'Завантаження оновлення ezvit.11.02.186-11.02.187.upd'
+            )
+            return @(
+                Get-PlannerLine -Time $script:lastNight -Text 'Перевірка оновлення' -DateFormat $DateFormat
+                Get-PlannerLine -Time $script:lastNight.AddSeconds(1) -Text $Trigger -DateFormat $DateFormat
+                Get-PlannerLine -Time $script:lastNight.AddSeconds(5) -Text 'Start update.exe' -DateFormat $DateFormat
+            )
+        }
+    }
+
+    BeforeEach {
+        # Times are relative to now, because the check compares the logs with the current time
+        $now = Get-Date
+        $script:lastNight = $now.AddHours(-3)
+        $script:previousNight = $now.AddHours(-27)
+        $script:previousRun = $now.AddHours(-24)
+        $script:plannerName = "Planner=10002_$($script:lastNight.ToString('yyyy-MM-dd')).log"
+
+        $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("MedocUpdateCheck_Test_{0}" -f ([System.Guid]::NewGuid().ToString('N')))
+        $script:logsDir = Join-Path $tempDir "logs"
+        New-Item -ItemType Directory -Path $script:logsDir -Force | Out-Null
+        $script:tempDirectories += $tempDir
+        $script:checkConfig = @{
+            ServerName    = "TEST-SERVER"
+            MedocLogsPath = $script:logsDir
+            BotToken      = "123456789:ABCDEFGHijklmnopqrstuvwxyz123456789"
+            ChatId        = "12345"
+            LastRunFile   = Join-Path $tempDir "checkpoint.txt"
+        }
+        Write-TestCheckpoint -Time $script:previousRun
+
+        # The previous night was quiet, and last night M.E.Doc was updated to 187
+        Write-TestLog -Name "Planner=10001_$($script:previousNight.ToString('yyyy-MM-dd')).log" -Lines @(
+            Get-PlannerLine -Time $script:previousNight -Text 'Перевірка оновлення'
+            Get-PlannerLine -Time $script:previousNight.AddSeconds(1) -Text 'Нові оновлення відсутні'
+        )
+        Write-TestUpdateLog -Time $script:lastNight -Version '187'
+
+        $script:telegramTexts = [System.Collections.Generic.List[string]]::new()
+        Mock -ModuleName MedocUpdateCheck -CommandName Start-Sleep -MockWith { }
+        Mock -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -MockWith { }
+        Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
+            $script:telegramTexts.Add($Body.text)
+            @{ ok = $true }
+        }
+    }
+
+    Context "An update in logs that are understood" {
+        It "Should report the update and move the checkpoint" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine)
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $result.Outcome | Should -Be 'Success'
+            $script:telegramTexts | Should -HaveCount 1
+            $script:telegramTexts[0] | Should -Match "UPDATE OK"
+            Get-TestCheckpoint | Should -Not -Be $script:checkpointText
+        }
+    }
+
+    Context "An update in logs that are not understood" {
+        It "Should warn and keep the checkpoint when <Name>" -TestCases @(
+            @{ Name = "the files have a new name"; Change = "FileName" }
+            @{ Name = "the timestamps have a new format"; Change = "Timestamp" }
+            @{ Name = "the files have a new encoding"; Change = "Encoding" }
+            @{ Name = "the update line has a new text"; Change = "Trigger" }
+            @{ Name = "the update line has a new text without a package name"; Change = "TriggerWithoutPackage" }
+            @{ Name = "the version has a new format"; Change = "Version" }
+            @{ Name = "there are no new log files"; Change = "NoNewFiles" }
+            @{ Name = "M.E.Doc could not finish its own check"; Change = "FailedCheck" }
+        ) {
+            switch ($Change) {
+                "FileName" { Write-TestLog -Name "Scheduler-10002.log" -Lines (Get-UpdateNightLine) }
+                "Timestamp" { Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine -DateFormat 'yyyy-MM-dd') }
+                "Encoding" { Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine) -Encoding ([System.Text.UTF8Encoding]::new($false)) }
+                "Trigger" { Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine -Trigger 'Отримання пакета ezvit.11.02.186-11.02.187.upd') }
+                "TriggerWithoutPackage" { Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine -Trigger 'Отримання нової версії') }
+                "Version" { Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine -Trigger 'Завантаження оновлення ezvit.11.02.186.1-11.02.187.1.upd') }
+                "FailedCheck" {
+                    Write-TestLog -Name $script:plannerName -Lines @(
+                        Get-PlannerLine -Time $script:lastNight -Text 'Перевірка оновлення'
+                        '   at Example.Server.UpdaterUtils.GetList()'
+                        Get-PlannerLine -Time $script:lastNight.AddSeconds(2) -Text 'Операція завершилась з помилкою'
+                    )
+                }
+            }
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.Outcome | Should -Be 'Error'
+            $result.EventId | Should -Be 1205
+            $result.NotificationSent | Should -Be $true
+            $script:telegramTexts | Should -HaveCount 1
+            $script:telegramTexts[0] | Should -Match "^⚠️ CHECK NOT RELIABLE \| TEST-SERVER"
+            $script:telegramTexts[0] | Should -Match "Reason: \S"
+            $script:telegramTexts[0] | Should -Match "Checked: \d"
+            Get-TestCheckpoint | Should -Be $script:checkpointText
+        }
+
+        It "Should name new files that look like Planner logs" {
+            Write-TestLog -Name "Planner-10002.log" -Lines (Get-UpdateNightLine)
+
+            Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue | Out-Null
+
+            $script:telegramTexts[0] | Should -Match "Planner-10002\.log"
+        }
+
+        It "Should show the update line that was not understood" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine -Trigger 'Завантаження оновлення ezvit.11.02.186.1-11.02.187.1.upd')
+
+            Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue | Out-Null
+
+            $script:telegramTexts[0] | Should -Match "ezvit\.11\.02\.186\.1-11\.02\.187\.1\.upd"
+        }
+
+        It "Should report the missed update once the logs are understood again" {
+            Write-TestLog -Name "Scheduler-10002.log" -Lines (Get-UpdateNightLine)
+            $first = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+            $first.EventId | Should -Be 1205
+
+            Rename-Item (Join-Path $script:logsDir "Scheduler-10002.log") $script:plannerName
+            $second = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $second.Outcome | Should -Be 'Success'
+            $script:telegramTexts[1] | Should -Match "UPDATE OK"
+        }
+    }
+
+    Context "Updates next to logs that are not understood" {
+        It "Should not hide an update when the checkpoint is in the future" {
+            Write-TestCheckpoint -Time (Get-Date).AddDays(30)
+            Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine)
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $result.Outcome | Should -Be 'Success'
+        }
+
+        It "Should report an older update and still not skip the unreadable night after it" {
+            Write-TestCheckpoint -Time $script:previousNight.AddHours(-1)
+            Write-TestLog -Name "Planner=10001_$($script:previousNight.ToString('yyyy-MM-dd')).log" -Lines @(
+                Get-PlannerLine -Time $script:previousNight -Text 'Завантаження оновлення ezvit.11.02.185-11.02.186.upd'
+            )
+            Write-TestUpdateLog -Time $script:previousNight -Version '186' -ProcessId '10004'
+            Write-TestLog -Name "Scheduler-10002.log" -Lines (Get-UpdateNightLine)
+
+            $first = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+            $second = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+            Rename-Item (Join-Path $script:logsDir "Scheduler-10002.log") $script:plannerName
+            $third = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $first.UpdateResult.TargetVersion | Should -Be '186'
+            $script:telegramTexts[0] | Should -Match "UPDATE OK"
+            $script:telegramTexts[0] | Should -Match "⚠️ No M\.E\.Doc update check result"
+            $second.EventId | Should -Be 1205
+            $third.UpdateResult.TargetVersion | Should -Be '187'
+        }
+
+        It "Should name an unclear period until the message about it is delivered" {
+            # No result for two nights, then two quiet nights. The first message after that is not delivered
+            Write-TestCheckpoint -Time $script:previousNight.AddHours(-48)
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text 'Нові оновлення відсутні')
+            $script:telegramWorks = $false
+            Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith {
+                $script:telegramTexts.Add($Body.text)
+                @{ ok = $script:telegramWorks; description = "Forbidden" }
+            }
+
+            Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue | Out-Null
+            Get-TestCheckpoint | Should -Be $script:checkpointText
+            $script:telegramWorks = $true
+            $delivered = Invoke-MedocUpdateCheck -Config $script:checkConfig
+            $next = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $delivered.Outcome | Should -Be 'NoUpdate'
+            $script:telegramTexts[1] | Should -Match "⚠️ No M\.E\.Doc update check result between"
+            $next.Outcome | Should -Be 'NoUpdate'
+            $script:telegramTexts[2] | Should -Not -Match "⚠️"
+        }
+
+        It "Should not warn when M.E.Doc only checked some hours later than usual" {
+            Write-TestCheckpoint -Time $script:lastNight.AddHours(-30)
+            Write-TestLog -Name "Planner=10001_$($script:previousNight.ToString('yyyy-MM-dd')).log" -Lines (
+                Get-PlannerLine -Time $script:lastNight.AddHours(-31) -Text 'Нові оновлення відсутні')
+            Write-TestLog -Name $script:plannerName -Lines (Get-PlannerLine -Time $script:lastNight -Text 'Нові оновлення відсутні')
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $result.Outcome | Should -Be 'NoUpdate'
+            $script:telegramTexts[0] | Should -Not -Match "⚠️"
+        }
+
+        It "Should mention a night without a result once in the next NO UPDATE" {
+            $quiet = 'Нові оновлення відсутні'
+            $since = $script:previousNight.AddHours(-23)
+            Write-TestLog -Name "Planner=10001_$($script:previousNight.ToString('yyyy-MM-dd')).log" -Lines @(
+                Get-PlannerLine -Time $script:previousNight.AddHours(-24) -Text $quiet
+                Get-PlannerLine -Time $script:previousNight -Text 'Отримання нової версії'
+            )
+            Write-TestLog -Name $script:plannerName -Lines @(
+                Get-PlannerLine -Time $script:lastNight -Text $quiet
+                Get-PlannerLine -Time $script:lastNight.AddHours(24) -Text $quiet
+            )
+
+            $today = Test-UpdateOperationSuccess -MedocLogsPath $script:logsDir -SinceTime $since -CheckTime $script:lastNight.AddHours(3)
+            $tomorrow = Test-UpdateOperationSuccess -MedocLogsPath $script:logsDir -SinceTime $today.CheckpointTime -CheckTime $script:lastNight.AddHours(27)
+
+            $today.Status | Should -Be 'NoUpdate'
+            $text = Format-UpdateTelegramMessage -UpdateResult $today -ServerName 'TEST' -CheckTime '01.01.2026 08:00:00'
+            $text | Should -Match "NO UPDATE"
+            $text | Should -Match "⚠️ No M\.E\.Doc update check result between"
+            Format-UpdateEventLogMessage -UpdateResult $today -ServerName 'TEST' -CheckTime '01.01.2026 08:00:00' | Should -Match "Warning=No M\.E\.Doc"
+            $tomorrow.Status | Should -Be 'NoUpdate'
+            $tomorrow.Warning | Should -BeNullOrEmpty
+        }
+
+        It "Should warn about an update line with an unreadable time next to a normal result" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine -DateFormat 'yyyy-MM-dd')
+            Write-TestLog -Name "Planner=10005_$($script:lastNight.ToString('yyyy-MM-dd')).log" -Lines (
+                Get-PlannerLine -Time $script:lastNight.AddMinutes(5) -Text 'Нові оновлення відсутні')
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.EventId | Should -Be 1205
+            $script:telegramTexts[0] | Should -Match "Unknown update record"
+            Get-TestCheckpoint | Should -Be $script:checkpointText
+        }
+    }
+
+    Context "Other log lines about an update package" {
+        It "Should report an update first and the unknown update line after it on the next run" {
+            Write-TestLog -Name $script:plannerName -Lines @(
+                Get-UpdateNightLine
+                Get-PlannerLine -Time $script:lastNight.AddMinutes(10) -Text 'Отримання пакета ezvit.11.02.187-11.02.188.upd'
+                Get-PlannerLine -Time $script:lastNight.AddMinutes(20) -Text 'Нові оновлення відсутні'
+            )
+
+            $first = Invoke-MedocUpdateCheck -Config $script:checkConfig
+            $second = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $first.UpdateResult.TargetVersion | Should -Be '187'
+            $script:telegramTexts[0] | Should -Match "Unknown update record"
+            $second.EventId | Should -Be 1205
+        }
+
+        It "Should accept another line about the same package after the update line" {
+            Write-TestLog -Name $script:plannerName -Lines @(
+                Get-UpdateNightLine
+                Get-PlannerLine -Time $script:lastNight.AddMinutes(10) -Text 'Видалення файлу ezvit.11.02.186-11.02.187.upd'
+            )
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $result.Outcome | Should -Be 'Success'
+            $result.UpdateResult.TargetVersion | Should -Be '187'
+        }
+
+        It "Should accept a line about a package that was already reported" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine)
+            Invoke-MedocUpdateCheck -Config $script:checkConfig | Out-Null
+            Write-TestLog -Name $script:plannerName -Lines @(
+                Get-UpdateNightLine
+                Get-PlannerLine -Time $script:lastNight.AddHours(1) -Text 'Видалення файлу C:\Example\ezvit.11.02.186-11.02.187.upd'
+            )
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $result.Outcome | Should -Be 'NoUpdate'
+        }
+
+        It "Should not skip the first of two unknown update lines" {
+            Write-TestLog -Name $script:plannerName -Lines @(
+                Get-UpdateNightLine
+                Get-PlannerLine -Time $script:lastNight.AddMinutes(10) -Text 'Отримання пакета ezvit.11.02.187-11.02.188.upd'
+                Get-PlannerLine -Time $script:lastNight.AddMinutes(20) -Text 'Нові оновлення відсутні'
+                Get-PlannerLine -Time $script:lastNight.AddMinutes(30) -Text 'Отримання пакета ezvit.11.02.188-11.02.189.upd'
+            )
+
+            Invoke-MedocUpdateCheck -Config $script:checkConfig | Out-Null
+            Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue | Out-Null
+
+            $script:telegramTexts[1] | Should -Match "CHECK NOT RELIABLE"
+            $script:telegramTexts[1] | Should -Match "ezvit\.11\.02\.187-11\.02\.188\.upd"
+        }
+
+        It "Should accept a line about a package older than the last known update" {
+            Write-TestCheckpoint -Time $script:lastNight.AddHours(-1)
+            Write-TestLog -Name "Planner.log" -Lines '03.11.2025 5:00:01 Завантаження оновлення ezvit.11.02.185-11.02.186.upd'
+            Write-TestLog -Name $script:plannerName -Lines @(
+                Get-PlannerLine -Time $script:lastNight -Text 'Видалення файлу ezvit.11.02.180-11.02.181.upd'
+                Get-PlannerLine -Time $script:lastNight.AddSeconds(1) -Text 'Нові оновлення відсутні'
+            )
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.Outcome | Should -Be 'NoUpdate'
+        }
+
+        It "Should date an update line without a time by the line before it" {
+            # The file is written again later, but the line still belongs to the previous night
+            Write-TestCheckpoint -Time $script:previousRun
+            Write-TestLog -Name $script:plannerName -Lines @(
+                Get-PlannerLine -Time $script:previousNight -Text 'Операція завершилась з помилкою'
+                '   at Example.Server.Updater.Delete(C:\Example\package.upd)'
+                Get-PlannerLine -Time $script:lastNight -Text 'Нові оновлення відсутні'
+            )
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.Outcome | Should -Be 'NoUpdate'
+        }
+
+        It "Should not skip an update line without a time right after the last checked line" {
+            $quietLine = Get-PlannerLine -Time $script:lastNight.AddHours(-1) -Text 'Нові оновлення відсутні'
+            Write-TestLog -Name $script:plannerName -Lines $quietLine
+            (Invoke-MedocUpdateCheck -Config $script:checkConfig).Outcome | Should -Be 'NoUpdate'
+            Write-TestLog -Name $script:plannerName -Lines @(
+                $quietLine
+                '2026/01/01 Завантаження оновлення ezvit.11.02.186-11.02.187.upd'
+                Get-PlannerLine -Time $script:lastNight -Text 'Нові оновлення відсутні'
+            )
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.EventId | Should -Be 1205
+        }
+
+        It "Should treat a version number that is too large as an unknown update line" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine -Trigger 'Отримання пакета ezvit.11.02.186-11.02.99999999999.upd')
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.EventId | Should -Be 1205
+        }
+
+        It "Should use the last of two updates logged in the same second" {
+            $quietLines = foreach ($minutes in 60..20) {
+                Get-PlannerLine -Time $script:lastNight.AddMinutes(-$minutes) -Text 'Нові оновлення відсутні'
+            }
+            Write-TestLog -Name $script:plannerName -Lines @(
+                $quietLines
+                Get-PlannerLine -Time $script:lastNight -Text 'Завантаження оновлення ezvit.11.02.185-11.02.186.upd'
+                Get-PlannerLine -Time $script:lastNight -Text 'Завантаження оновлення ezvit.11.02.186-11.02.187.upd'
+            )
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $result.UpdateResult.TargetVersion | Should -Be '187'
+        }
+
+        It "Should stop warning about an unknown update line once the checkpoint is set to a later time" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine -Trigger 'Отримання пакета ezvit.11.02.186-11.02.187.upd')
+            (Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue).EventId | Should -Be 1205
+
+            # The last understood result is now older than the checkpoint, which must not move back
+            Write-TestLog -Name "Planner=10005_$($script:lastNight.ToString('yyyy-MM-dd')).log" -Lines @(
+                Get-PlannerLine -Time $script:lastNight.AddMinutes(-5) -Text 'Нові оновлення відсутні'
+            )
+            Write-TestCheckpoint -Time (Get-Date)
+            $first = Invoke-MedocUpdateCheck -Config $script:checkConfig
+            $second = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $first.Outcome | Should -Be 'NoUpdate'
+            $second.Outcome | Should -Be 'NoUpdate'
+        }
+    }
+
+    Context "No false warnings" {
+        BeforeEach {
+            $script:quietNight = @(
+                Get-PlannerLine -Time $script:lastNight -Text 'Перевірка оновлення'
+                Get-PlannerLine -Time $script:lastNight.AddSeconds(1) -Text 'Нові оновлення відсутні'
+            )
+        }
+
+        It "Should report NO UPDATE on a quiet day" {
+            Write-TestLog -Name $script:plannerName -Lines $script:quietNight
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $result.Outcome | Should -Be 'NoUpdate'
+            $script:telegramTexts[0] | Should -Match "NO UPDATE"
+            Get-TestCheckpoint | Should -Not -Be $script:checkpointText
+        }
+
+        It "Should report NO UPDATE on a second run after <Name>" -TestCases @(
+            @{ Name = "a quiet night"; Update = $false }
+            @{ Name = "an update"; Update = $true }
+        ) {
+            $lines = if ($Update) { Get-UpdateNightLine } else { $script:quietNight }
+            Write-TestLog -Name $script:plannerName -Lines $lines
+            Invoke-MedocUpdateCheck -Config $script:checkConfig | Out-Null
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $result.Outcome | Should -Be 'NoUpdate'
+        }
+
+        It "Should report NO UPDATE on the first run without a checkpoint" {
+            Remove-Item $script:checkConfig.LastRunFile
+            Write-TestLog -Name $script:plannerName -Lines $script:quietNight
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $result.Outcome | Should -Be 'NoUpdate'
+            Test-Path $script:checkConfig.LastRunFile | Should -Be $true
+        }
+
+        It "Should ignore old files next to fresh ones: <Name>" -TestCases @(
+            @{ Name = "Planner.log" }
+            @{ Name = "Planner - Copy.log" }
+        ) {
+            Write-TestLog -Name $script:plannerName -Lines $script:quietNight
+            Write-TestLog -Name $Name -Lines @(
+                '03.11.2025 5:00:01 Перевірка оновлення'
+                '03.11.2025 5:00:02 Нові оновлення відсутні'
+            )
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            $result.Outcome | Should -Be 'NoUpdate'
+        }
+    }
+
+    Context "Age limit for the M.E.Doc check result" {
+        It "Should accept an older result when the limit allows it, but keep the checkpoint" {
+            $script:checkConfig.MaxUpdateCheckAgeHours = 72
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig
+
+            # Nothing new was seen since the checkpoint, so that period must be checked again
+            $result.Outcome | Should -Be 'NoUpdate'
+            Get-TestCheckpoint | Should -Be $script:checkpointText
+        }
+
+        It "Should fall back to the default when the limit is <Value>" -TestCases @(
+            @{ Value = 0 }
+            @{ Value = -5 }
+            @{ Value = "abc" }
+            @{ Value = 100000 }
+        ) {
+            $script:checkConfig.MaxUpdateCheckAgeHours = $Value
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
+
+            $result.EventId | Should -Be 1205
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -Times 1 -Exactly -ParameterFilter {
+                [int]$EventId -eq 1101 -and $EventType -eq 'Warning'
+            }
+        }
+    }
+
+    Context "Telegram message for every check error" {
+        It "Should warn when no Planner log is found" {
+            Get-ChildItem $script:logsDir -Filter 'Planner*' | Remove-Item
+            Write-TestLog -Name "Planner-10002.log" -Lines (Get-UpdateNightLine)
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.EventId | Should -Be ([int][MedocEventId]::PlannerLogMissing)
+            $result.NotificationSent | Should -Be $true
+            $script:telegramTexts[0] | Should -Match "CHECK NOT RELIABLE"
+            $script:telegramTexts[0] | Should -Match "Planner-10002\.log"
+            Get-TestCheckpoint | Should -Be $script:checkpointText
+        }
+
+        It "Should warn when the logs folder is gone" {
+            Remove-Item $script:logsDir -Recurse
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.EventId | Should -Be ([int][MedocEventId]::ConfigInvalidValue)
+            $result.NotificationSent | Should -Be $true
+            $script:telegramTexts[0] | Should -Match "CHECK NOT RELIABLE"
+        }
+
+        It "Should warn when a log cannot be read" {
+            # Without a checkpoint the Planner log is the only file read through Get-Content
+            Remove-Item $script:checkConfig.LastRunFile
+            Mock -ModuleName MedocUpdateCheck -CommandName Get-Content -ParameterFilter { "$Path" -like "*Planner=10001*" } -MockWith { throw "Read failed" }
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.EventId | Should -Be ([int][MedocEventId]::EncodingError)
+            $script:telegramTexts[0] | Should -Match "CHECK NOT RELIABLE"
+        }
+
+        It "Should warn about an unexpected error" {
+            Mock -ModuleName MedocUpdateCheck -CommandName Test-UpdateOperationSuccess -MockWith { throw "Something broke" }
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.EventId | Should -Be ([int][MedocEventId]::GeneralError)
+            $result.NotificationSent | Should -Be $true
+            $script:telegramTexts[0] | Should -Match "CHECK NOT RELIABLE"
+            $script:telegramTexts[0] | Should -Match "Something broke"
+            Get-TestCheckpoint | Should -Be $script:checkpointText
+        }
+
+        It "Should warn when the check returns <Name>" -TestCases @(
+            @{ Name = "nothing"; Value = $null }
+            @{ Name = "an unknown status"; Value = @{ Status = "Other" } }
+        ) {
+            $script:mockResult = $Value
+            Mock -ModuleName MedocUpdateCheck -CommandName Test-UpdateOperationSuccess -MockWith { $script:mockResult }
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.Outcome | Should -Be 'Error'
+            $result.EventId | Should -Be ([int][MedocEventId]::GeneralError)
+            $script:telegramTexts[0] | Should -Match "CHECK NOT RELIABLE"
+            Get-TestCheckpoint | Should -Be $script:checkpointText
+        }
+
+        It "Should keep the original error when Telegram fails too" {
+            Mock -ModuleName MedocUpdateCheck -CommandName Invoke-RestMethod -MockWith { @{ ok = $false; description = "Forbidden" } }
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.EventId | Should -Be 1205
+            $result.NotificationSent | Should -Be $false
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -Times 1 -Exactly -ParameterFilter { [int]$EventId -eq 1205 }
+            Should -Invoke -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -Times 1 -Exactly -ParameterFilter { [int]$EventId -eq 1400 }
+        }
+
+        It "Should not send a second message when an error follows a sent result" {
+            Write-TestLog -Name $script:plannerName -Lines (Get-UpdateNightLine)
+            Mock -ModuleName MedocUpdateCheck -CommandName Write-EventLogEntry -MockWith { throw "Event Log broke" } -ParameterFilter { [int]$EventId -eq 1000 }
+
+            $result = Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction SilentlyContinue
+
+            $result.Outcome | Should -Be 'Error'
+            $result.NotificationSent | Should -Be $true
+            $script:telegramTexts | Should -HaveCount 1
+            $script:telegramTexts[0] | Should -Match "UPDATE OK"
         }
     }
 }

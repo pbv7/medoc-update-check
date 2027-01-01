@@ -90,10 +90,15 @@ $result.Success         # Should be $true
 $result.TargetVersion   # Should show version number
 $result.UpdateTime      # Should show update time
 
-# Test with no updates
-$result = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\failure-no-update-detected"
+# Test with no updates. -CheckTime is needed because the test logs are old
+$result = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\failure-no-update-detected" -CheckTime "2025-10-26 08:00"
 $result.Status          # Should be "NoUpdate" (returns status object, not $null)
 $result.ErrorId         # Should be [MedocEventId]::NoUpdate (1001)
+
+# Test with logs that are too old (the same test logs, compared with the current time)
+$result = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\failure-no-update-detected" -ErrorAction SilentlyContinue
+$result.Status          # Should be "Error"
+$result.ErrorId         # Should be [MedocEventId]::PlannerLogUnrecognized (1205)
 
 # Test with missing version marker
 $result = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\failure-missing-version-marker"
@@ -123,8 +128,8 @@ $result = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\success-
 $result.Success    # Should be $true
 
 # Create checkpoint after the update time
-$checkpoint2 = [datetime]::ParseExact("25.10.2025 23:59:59", "dd.MM.yyyy HH:mm:ss", $null)
-$result2 = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\success-both-markers" -SinceTime $checkpoint2
+$checkpoint2 = [datetime]::ParseExact("23.10.2025 12:00:00", "dd.MM.yyyy HH:mm:ss", $null)
+$result2 = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\success-both-markers" -SinceTime $checkpoint2 -CheckTime "2025-10-23 12:05"
 $result2.Status    # Should be "NoUpdate" (no update after checkpoint)
 ```
 
@@ -139,7 +144,8 @@ $result.Success    # Should be $true
 
 # Wrong encoding (the test data is Windows-1251)
 $result = Test-UpdateOperationSuccess -MedocLogsPath ".\tests\test-data\success-both-markers" -EncodingCodePage 65001
-$result.Status     # "NoUpdate": the Cyrillic text is not recognized, and there is no error
+$result.Status     # "Error": the Cyrillic text is not recognized
+$result.ErrorId    # Should be [MedocEventId]::PlannerLogUnrecognized (1205)
 ```
 
 ### 6. Run.ps1 Entry Point Test
@@ -212,6 +218,12 @@ Server=MY-MEDOC-SERVER | Status=UPDATE_FAILED | FromVersion=11.02.183 | ToVersio
 Server=MY-MEDOC-SERVER | Status=NO_UPDATE | CheckTime=28.10.2025 12:33:45
 ```
 
+**Check not reliable message (Event ID 1205 and other check errors):**
+
+```text
+Server=MY-MEDOC-SERVER | Status=CHECK_NOT_RELIABLE | Reason=Unknown update record in Planner=10001_2025-10-28.log: 00000010 WARNING Planner Example text ezvit.11.02.183-11.02.184.upd | CheckTime=28.10.2025 12:33:45
+```
+
 **Event ID Reference:**
 
 For the complete and authoritative Event ID reference table, see
@@ -226,7 +238,7 @@ Event Log entries and function return values.
 | **1000** | ✅ Update successful - Both markers confirmed | Monitor daily - normal |
 | **1001** | ℹ️ No update detected since checkpoint | Check next scheduled run |
 | **1100-1199** | Configuration errors (missing keys, invalid values) | Fix Config.ps1, compare with template |
-| **1200-1299** | Filesystem/environment errors (missing logs, directory issues) | Verify paths and permissions |
+| **1200-1299** | Filesystem/environment errors (missing or unknown logs, directory issues) | Verify paths and permissions. For 1205, also check the M.E.Doc log names and format |
 | **1302** | Update validation failures (missing required markers) | Review M.E.Doc update logs |
 | **1400-1401** | Telegram notification errors | Verify credentials and network |
 | **1500** | Checkpoint file write failed | Check disk space and permissions |
@@ -236,7 +248,9 @@ Event Log entries and function return values.
 
 - **1000-1001**: Normal operation. Events appear regularly per schedule.
 - **1100-1199**: Config incomplete. Compare Config.ps1 with Config.template.ps1.
-- **1200-1299**: File access issues. Verify MedocLogsPath and ProgramData permissions.
+- **1200-1204**: File access issues. Verify MedocLogsPath and ProgramData permissions.
+- **1205**: The Planner logs show no fresh update check, or an unknown update record. Check that M.E.Doc ran its update check and
+  did not change its logs.
 - **1302**: Update validation failed. Review M.E.Doc server logs (Planner log and update log — either `update_*.log` or `update=PID_*.log`).
 - **1400-1401**: Telegram issues. Verify bot token, chat ID, and network connectivity.
 - **1500+**: Disk space or permission issues. Check ProgramData directory.
@@ -590,9 +604,9 @@ $results.Failed
 
 ### Event Log Verification in Tests
 
-Tests check the returned `ErrorId` / `EventId`. Event Log entries themselves are not checked. Only the "Notification pipeline"
-context mocks `Write-EventLogEntry`. Other tests call the real function, which prints a warning on macOS/Linux and writes to the
-Application log on Windows.
+Most tests check the returned `ErrorId` / `EventId`. Some contexts mock `Write-EventLogEntry` and also check how often and with which
+Event ID it is called. Other tests call the real function, which prints a warning on macOS/Linux and writes to the Application log on
+Windows.
 
 To check an Event Log entry in a new test, capture the call with a mock:
 
@@ -675,7 +689,7 @@ Test data directories are provided in `tests/test-data/`. Each contains M.E.Doc 
 - **success-both-markers** - Update completes with both V and C markers present
 - **failure-missing-version-marker** - Version marker missing (operation completed but version not confirmed)
 - **failure-missing-completion-marker** - Completion marker missing (operation incomplete)
-- **failure-no-update-detected** - No update operation found in logs
+- **failure-no-update-detected** - M.E.Doc checked for updates and found none (needs `-CheckTime`, see below)
 - **failure-no-update-log** - Planner shows update trigger but update_*.log file is missing (treated as FAILED)
 - **failure-trailing-incomplete** - A completed update followed by one that never finishes (treated as FAILED)
 - **success-planner-multi-file** - Old `Planner.log` plus newer `Planner=PID` files
@@ -685,6 +699,9 @@ Test data directories are provided in `tests/test-data/`. Each contains M.E.Doc 
 
 These directories use realistic M.E.Doc log format with Windows-1251 encoding and Ukrainian
 messages. See `tests/test-data/README.md` for detailed documentation of each scenario.
+
+`NoUpdate` needs a fresh M.E.Doc check result, and these logs are old. Pass `-CheckTime` with a time soon after the last log entry, or
+create logs with times relative to now, as in the "Logs That Cannot Be Trusted" tests.
 
 ### Test Artifacts Cleanup
 
@@ -1113,6 +1130,14 @@ Checked: 28.10.2025 11:50:06
 Checked: 28.10.2025 12:33:45
 ```
 
+#### Telegram Check Not Reliable Example
+
+```text
+⚠️ CHECK NOT RELIABLE | MY-MEDOC-SERVER
+Reason: No M.E.Doc update check result in the Planner logs for the last 25 hours (last one: 27.10.2025 05:00:02). M.E.Doc did not finish its update check, or its logs changed.
+Checked: 28.10.2025 12:33:45
+```
+
 ### Event Log Messages (Structured Format)
 
 Messages written to Windows Event Log use key=value format for machine-readability and compliance:
@@ -1135,6 +1160,23 @@ Server=MY-MEDOC-SERVER | Status=UPDATE_FAILED | FromVersion=11.02.183 | ToVersio
 Server=MY-MEDOC-SERVER | Status=NO_UPDATE | CheckTime=28.10.2025 12:33:45
 ```
 
+#### Telegram Warning Line Example
+
+If the result has a `Warning`, the message gets one extra line before `Checked`. The Event Log message gets `Warning=...` before
+`CheckTime`.
+
+```text
+ℹ️ NO UPDATE | MY-MEDOC-SERVER
+⚠️ No M.E.Doc update check result between 26.10.2025 05:00 and 28.10.2025 05:00. Check the M.E.Doc version by hand.
+Checked: 28.10.2025 12:33:45
+```
+
+#### Event Log Check Not Reliable Example
+
+```text
+Server=MY-MEDOC-SERVER | Status=CHECK_NOT_RELIABLE | Reason=Unknown update record in Planner=10001_2025-10-28.log: 00000010 WARNING Planner Example text ezvit.11.02.183-11.02.184.upd | CheckTime=28.10.2025 12:33:45
+```
+
 ### Return Status Objects & EventID Handling
 
 All major functions return status objects (hashtables) with consistent structure:
@@ -1147,8 +1189,8 @@ Every call to `Test-UpdateOperationSuccess` returns an object with these fields:
 - **`ErrorId`** (MedocEventId enum): Numeric ID for categorizing the result (1000-1900+)
 - **Additional fields** (vary by status):
   - Success and Failed: `Success`, `FromVersion`, `ToVersion`, `TargetVersion` (last part only, e.g. `"186"`), `UpdateTime`,
-    `MarkerVersionConfirm`, `MarkerCompletionMarker`, `OperationFound`, `Reason`
-  - NoUpdate: `Message`
+    `MarkerVersionConfirm`, `MarkerCompletionMarker`, `OperationFound`, `Reason`, `CheckpointTime`, `Warning`
+  - NoUpdate: `Message`, `CheckpointTime`, `Warning`
   - Error: `Message` explaining what went wrong
 
 `Invoke-MedocUpdateCheck` returns an object with `Outcome` (`Success`, `NoUpdate`, `UpdateFailed` or `Error`), `EventId`,
@@ -1169,6 +1211,7 @@ The module uses a centralized enum for event categorization. Use these IDs when 
 | **Environment** | 1202 | `LogsDirectoryMissing` | Logs directory disappeared during the run (a wrong path gives 1101) |
 | **Environment** | 1203 | `CheckpointDirCreationFailed` | Failed to create checkpoint directory |
 | **Environment** | 1204 | `EncodingError` | Log file could not be read |
+| **Environment** | 1205 | `PlannerLogUnrecognized` | No fresh M.E.Doc update check result, or an unknown update record |
 | **Validation** | 1302 | `UpdateValidationFailed` | Missing required markers (version or completion) |
 | **Notification** | 1400 | `TelegramAPIError` | Telegram reported a failure without an HTTP error (rare) |
 | **Notification** | 1401 | `TelegramSendError` | Network error, or Telegram rejected the request (bad token or chat ID) |
@@ -1353,7 +1396,11 @@ check multiple times per day. Each update is reported once. Later runs send `NO 
 
 1. The first run has no checkpoint, so it reads all log entries.
 2. Each run looks only for updates since the time in the checkpoint file.
-3. Each check sends the Telegram message, then saves the time of the check to the checkpoint file.
+3. Each check sends the Telegram message, then saves how far the logs were understood: one second after the last M.E.Doc check
+   result. The time of the run does not matter.
+4. The checkpoint does not move if the check fails or the message is not delivered, and it stops before an unknown update record.
+   A period without a result longer than 1.5 times `MaxUpdateCheckAgeHours` is named in the message. After that the checkpoint moves past it.
+5. A checkpoint in the future (wrong server clock) is ignored with a warning.
 
 If Telegram cannot be reached, is overloaded or has a server error, the script tries again after 10, 30 and 60 seconds. If all
 attempts fail, it logs Event ID 1401 and does not change the checkpoint, so the next run reports the same update.
@@ -1362,9 +1409,10 @@ attempts fail, it logs Event ID 1401 and does not change the checkpoint, so the 
 
 | Run | Log contains | Checkpoint before | Telegram message | Checkpoint after |
 |---|---|---|---|---|
-| 23.10.2025 10:00 | Update at 05:00 | None | `UPDATE OK` | 23.10.2025 10:00:00 |
-| 23.10.2025 11:00 | The same update | 23.10.2025 10:00:00 | `NO UPDATE` | 23.10.2025 11:00:00 |
-| 24.10.2025 10:00 | New update at 03:00 | 23.10.2025 11:00:00 | `UPDATE OK` | 24.10.2025 10:00:00 |
+| 23.10.2025 10:00 | Update at 05:00 | None | `UPDATE OK` | 23.10.2025 05:00:01 |
+| 23.10.2025 11:00 | The same update | 23.10.2025 05:00:01 | `NO UPDATE` | 23.10.2025 05:00:01 |
+| 24.10.2025 10:00 | New update at 03:00 | 23.10.2025 05:00:01 | `UPDATE OK` | 24.10.2025 03:00:01 |
+| 25.10.2025 10:00 | Nothing new | 24.10.2025 03:00:01 | `CHECK NOT RELIABLE` | 24.10.2025 03:00:01 |
 
 ### Configuration
 
@@ -1395,11 +1443,11 @@ $config = @{
 The checkpoint file is simple text containing a single timestamp:
 
 ```text
-28.10.2025 22:33:26
+28.10.2025 05:00:01
 ```
 
 - Format: `dd.MM.yyyy HH:mm:ss`
-- Updated after each check, once the Telegram message is sent
+- Updated after the Telegram message is sent, if the logs have a new M.E.Doc check result (see [Checkpoint Mechanism](#checkpoint-mechanism))
 - Created automatically on first run
 - Can be manually deleted to force reprocessing of old updates
 
@@ -1416,6 +1464,7 @@ The main configuration parameters are validated before processing. This table sh
 | **BotToken** | `<up to 10 digits>:<35 or more letters, digits, _ or ->` | Regenerate token from BotFather, check formatting |
 | **ChatId** | Numeric (integer, positive or negative) | Get the numeric chat ID (see SECURITY.md); `@username` is not accepted |
 | **EncodingCodePage** | 1251, 65001 or 1200 | Other values give a warning, and 1251 is used |
+| **MaxUpdateCheckAgeHours** | Whole number from 1 to 720 | Other values give a warning, and 25 is used |
 | **LastRunFile** | Parent directory created if missing | Check disk space, verify permissions on parent directory |
 | **EventLogSource** | Not validated (optional, has default) | Use default "M.E.Doc Update Check" or custom name |
 
@@ -1428,6 +1477,7 @@ When a validation error occurs, the function logs a specific Event ID:
 | Missing config key | 1100 | Error | Add missing key to config |
 | Invalid config value | 1101 | Error | Fix the value (see validation table above) |
 | Invalid EncodingCodePage | 1101 | Warning | Falls back to default 1251 automatically |
+| Invalid MaxUpdateCheckAgeHours | 1101 | Warning | Falls back to default 25 automatically |
 | Logs directory missing | 1101 | Error | Install M.E.Doc or verify path |
 | Checkpoint dir creation failed | 1203 | Error | Check disk permissions and free space |
 
@@ -1465,9 +1515,11 @@ Expected behavior in common situations:
 | No new update since the checkpoint | `NO UPDATE` | 1001 | 0 |
 | Update found, a marker is missing | `UPDATE FAILED` with the reason | 1302 | 2 |
 | Update found, no update log | `UPDATE FAILED` with the reason | 1201 | 2 |
-| Logs folder does not exist | None | 1101 | 1 |
-| Logs folder has no Planner log | None | 1200 | 1 |
-| Checkpoint folder cannot be created | None: the run stops before the check | 1203 | 1 |
+| Logs folder does not exist | `CHECK NOT RELIABLE` with the reason | 1101 | 1 |
+| Logs folder has no Planner log | `CHECK NOT RELIABLE` with the reason | 1200 | 1 |
+| No fresh M.E.Doc check result, or changed logs | `CHECK NOT RELIABLE` with the reason | 1205 | 1 |
+| Checkpoint folder cannot be created | `CHECK NOT RELIABLE` with the reason | 1203 | 1 |
+| Wrong server name or Telegram settings | None | 1100 or 1101 | 1 |
 | Telegram is unreachable or rejects the request | None | 1401 | 1 |
 
 ---
@@ -1475,7 +1527,8 @@ Expected behavior in common situations:
 ## Warning vs Error Event Log Entries
 
 - **Error (Level 2):** the check failed, or the update failed. Needs attention.
-- **Warning (Level 3):** an unsupported `EncodingCodePage` (Event ID 1101). The run continues with 1251.
+- **Warning (Level 3):** an invalid `EncodingCodePage` or `MaxUpdateCheckAgeHours` (Event ID 1101). The run continues with the
+  default.
 - **Information (Level 4):** Event IDs 1000 and 1001. No action needed.
 
 For the meaning of each Event ID, see [SECURITY.md - Event ID Reference](SECURITY.md#event-id-reference).

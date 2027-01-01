@@ -30,11 +30,14 @@ Summary of the refactor from a 3-flag model to the 2-marker model used in code a
   - Uses `Test-UpdateState` to classify:
     - Success: both markers present.
     - Failed: missing version marker, missing completion marker, or missing update log (both naming formats checked).
-    - NoUpdate: no update trigger in the Planner logs.
+    - NoUpdate: no update, and the Planner logs have a fresh result of M.E.Doc's own update check (added later, see
+      [Update Detection Rationale](update-detection-rationale.md#why-noupdate-needs-proof)).
+    - Error: no such result, an unknown update record, or logs that cannot be read.
   - Return shape includes: Status, ErrorId, Success (bool), versions, timestamps, MarkerVersionConfirm, MarkerCompletionMarker, OperationFound, Reason.
 
 - **Format-UpdateTelegramMessage / Format-UpdateEventLogMessage**
   - Report Success/Failed/NoUpdate with marker-based reasons (no 3-flag details).
+  - Report everything else as `CHECK NOT RELIABLE` with the reason.
 
 - **Invoke-MedocUpdateCheck**
   - Maps outcomes to Event IDs:
@@ -42,6 +45,7 @@ Summary of the refactor from a 3-flag model to the 2-marker model used in code a
     - NoUpdate → 1001
     - Failed (validation) → 1302
     - Failed (no update log) → 1201
+    - Error (logs too old or not understood) → 1205
     - Errors (config/fs/encoding/telegram) → respective ranges
 
 ## What Changed from 3-Flag Model
@@ -58,6 +62,7 @@ Summary of the refactor from a 3-flag model to the 2-marker model used in code a
   - Success (both markers)
   - Missing version marker
   - Missing completion marker / incomplete block
-  - No update trigger
+  - No update (M.E.Doc check result without an update)
   - Missing update log (both `update_YYYY-MM-DD.log` and `update=PID_YYYY-MM-DD.log`)
+- Logs that are too old or not understood are tested with files generated relative to the current time.
 - Encoding error handling validated via mocked Get-Content failures.

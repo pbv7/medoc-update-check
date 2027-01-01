@@ -10,6 +10,7 @@
     - File path accessibility
     - Telegram bot token format compliance
     - Chat ID numeric validation
+    - Optional settings EncodingCodePage and MaxUpdateCheckAgeHours
     - Checkpoint directory creation permissions (if writable path)
 
 .PARAMETER ConfigPath
@@ -155,7 +156,22 @@ if ($config.ContainsKey("EncodingCodePage")) {
 
 if ($Verbose) { Write-Host "" }
 
-# Validation 6: LastRunFile path is writable (if specified)
+# Validation 6: MaxUpdateCheckAgeHours (optional, with default fallback)
+if ($config.ContainsKey("MaxUpdateCheckAgeHours")) {
+    $maxAgeResult = Test-MaxUpdateCheckAge -MaxUpdateCheckAgeHours $config.MaxUpdateCheckAgeHours
+    if ($maxAgeResult.IsWarning) {
+        Write-Host "⚠ $($maxAgeResult.ErrorMessage)" -ForegroundColor Yellow
+        $warningsFound++
+    } elseif ($Verbose) {
+        Write-Host "✓ MaxUpdateCheckAgeHours is valid: $($config.MaxUpdateCheckAgeHours)" -ForegroundColor Green
+    }
+} elseif ($Verbose) {
+    Write-Host "✓ MaxUpdateCheckAgeHours not specified (will use default: $defaultMaxUpdateCheckAgeHours)" -ForegroundColor Green
+}
+
+if ($Verbose) { Write-Host "" }
+
+# Validation 7: LastRunFile path is writable (if specified)
 if ($config.ContainsKey("LastRunFile")) {
     $checkpointResult = Test-CheckpointPath -CheckpointPath $config.LastRunFile
     if (-not $checkpointResult.Valid) {
