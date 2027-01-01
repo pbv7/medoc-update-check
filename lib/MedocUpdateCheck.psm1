@@ -1272,6 +1272,8 @@ function Invoke-MedocUpdateCheck {
 
             $telegramMessage = Format-UpdateTelegramMessage -UpdateResult $errorResult -ServerName $Config.ServerName -CheckTime $currentTimestamp
             $sendResult = Send-TelegramMessage -BotToken $Config.BotToken -ChatId $Config.ChatId -Text $telegramMessage
+            # With -ErrorAction Stop, Write-Error below jumps to the catch block, which must not send again
+            Set-Variable -Name notificationSent -Value $sendResult.Sent -Scope 1
             if (-not $sendResult.Sent) {
                 Write-EventLogEntry -Message $sendResult.ErrorMessage -EventType Error -EventId $sendResult.EventId -EventLogSource $Config.EventLogSource
                 Write-Error $sendResult.ErrorMessage

@@ -3275,6 +3275,14 @@ Describe "Invoke-MedocUpdateCheck - Logs That Cannot Be Trusted" {
             $script:telegramTexts[0] | Should -Match "CHECK NOT RELIABLE"
         }
 
+        It "Should send the message only once with -ErrorAction Stop" {
+            Remove-Item $script:logsDir -Recurse
+
+            { Invoke-MedocUpdateCheck -Config $script:checkConfig -ErrorAction Stop } | Should -Throw
+
+            $script:telegramTexts | Should -HaveCount 1
+        }
+
         It "Should warn when a log cannot be read" {
             # Without a checkpoint the Planner log is the only file read through Get-Content
             Remove-Item $script:checkConfig.LastRunFile
