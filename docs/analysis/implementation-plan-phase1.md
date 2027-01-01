@@ -27,6 +27,8 @@ Summary of the refactor from a 3-flag model to the 2-marker model used in code a
   - Detects update trigger in the Planner logs (`Planner.log`, 4-digit year, or `Planner=PID_YYYY-MM-DD.log`, 2-digit year).
     The newest trigger wins.
   - Reads corresponding update log via `Find-UpdateLogFile` (`update_YYYY-MM-DD.log` or multi-phase `update=PID_YYYY-MM-DD.log`, 2-digit year).
+  - Also searches the update logs for a newer operation, for example one started by hand (added later, see
+    [Update Detection Rationale](update-detection-rationale.md#why-the-update-logs-are-searched-too)).
   - Uses `Test-UpdateState` to classify:
     - Success: both markers present.
     - Failed: missing version marker, missing completion marker, or missing update log (both naming formats checked).

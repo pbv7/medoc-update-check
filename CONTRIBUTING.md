@@ -163,6 +163,7 @@ security considerations, and workflow procedures for this project.
    - Checkpoint system prevents duplicate notifications
    - The checkpoint holds the time up to which the logs were understood. It is saved only after the Telegram message
      was sent, so the next run checks everything after it again
+   - An update counts by the time of its last record in the update log. So a failed update that succeeds later is reported again
 
 6. **Universal Code: System Variables Instead of Hardcoded Paths**
    - **NEVER hardcode** system paths like `C:\ProgramData` or `C:\Windows`
@@ -1241,7 +1242,7 @@ function Test-UpdateOperationSuccess {
         Analyzes both Planner.log and update log files (update_YYYY-MM-DD.log
         or multi-phase update=PID_YYYY-MM-DD.log) to detect
         and validate the last update operation by two markers: version
-        confirmation and completion.
+        confirmation and completion. Also finds updates started by hand.
 
     .PARAMETER MedocLogsPath
         Path to the M.E.Doc logs directory containing Planner.log and
@@ -1258,7 +1259,7 @@ function Test-UpdateOperationSuccess {
         - Success: [bool] Update completed successfully with both markers
         - ToVersion: [string] Updated version number (e.g., "11.02.186")
         - TargetVersion: [string] Last part of ToVersion (e.g., "186")
-        - UpdateTime: [datetime] When update started in Planner.log
+        - UpdateTime: [datetime] When the update was logged in Planner.log, or its start if started by hand
         - UpdateLogPath: [string] Path to the update log file (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log)
         - MarkerVersionConfirm: [bool] Version marker found
         - MarkerCompletionMarker: [bool] Completion marker found
