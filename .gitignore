@@ -44,6 +44,10 @@ obj/
 .env.local
 *.env
 
+# Encrypted Telegram credentials and certificates
+*.cms
+*.pfx
+
 # Kubernetes configuration and credentials
 .kube/
 

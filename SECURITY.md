@@ -667,7 +667,7 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 
 | ID | Level | Scenario | Meaning | Action |
 |---|---|---|---|---|
-| **1000** | Info | ✅ Success | Both required markers (V and C) confirmed | Monitor daily - normal |
+| **1000** | Info | ✅ Success | Both required markers (V and C) confirmed, also for an update started by hand or repeated after a failure | Monitor daily - normal |
 | **1001** | Info | ℹ️ No Update | M.E.Doc checked for updates and found none since the checkpoint | Check next run |
 
 #### Configuration Errors (1100-1199)
@@ -692,7 +692,7 @@ Event IDs are organized by category for easy filtering and monitoring in Windows
 
 | ID | Level | Scenario | Meaning | Action |
 |---|---|---|---|---|
-| **1302** | Error | ❌ Failed | Update validation failed (missing markers) | Verify update log (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log) contains both version and completion markers |
+| **1302** | Error | ❌ Failed | The newest update failed or did not finish (missing markers), whoever started it | Verify update log (update_YYYY-MM-DD.log or update=PID_YYYY-MM-DD.log) contains both version and completion markers |
 
 #### Notification Errors (1400-1499)
 
@@ -846,6 +846,8 @@ configs/Config-*.ps1
 !configs/Config.template.ps1
 last_run_*.txt
 *.log
+*.cms
+*.pfx
 ```
 
 ---

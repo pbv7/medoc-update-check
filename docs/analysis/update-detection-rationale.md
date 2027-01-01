@@ -51,6 +51,38 @@ encoding or text, missing logs and a failed M.E.Doc check all have the same effe
   time of the line before it.
 - Gaps before a reported update are not named: M.E.Doc installs updates in order, so the newer one includes them.
 
+## Why the Update Logs Are Searched Too
+
+The Planner logs only name updates started by M.E.Doc's nightly check. Two cases were silent because of that:
+
+- An update was started by hand. The next check sent `NO UPDATE`.
+- The nightly update failed, was reported, and succeeded later the same day. `UPDATE OK` never followed.
+
+M.E.Doc writes every update to the update logs, whoever started it. So each check also looks there for the newest operation since the
+checkpoint. Both cases need no special handling: the newest operation is reported, by the same two markers.
+
+- An operation counts by the time of its last record. An update that was still running at the last check has a later last record once
+  it has finished, so it is found again. A failed update without a new attempt is not.
+- The checkpoint moves past the last record of the reported operation, so each one is reported once. For an unfinished operation it stays
+  at that record, because the operation can still finish within the same second.
+- As long as the version from the last trigger is not installed, the operation must confirm that version or a newer one. Otherwise it has
+  failed, whoever started it, and the message names both versions from the trigger.
+- The trigger names both versions, so a nightly update to a new series (11.02.220 to 11.03.001) is recognized, although the last number drops.
+- After that, an operation was started by hand. It must confirm a version above the installed one, which is the version from the last
+  successful operation before it. Otherwise it has failed, and its target version is unknown.
+- Only the newest operation is reported, because it decides which version is installed.
+- An unknown Planner record before the end of the reported operation is named once in the message. The checkpoint then moves past it.
+- On the first run without a checkpoint, operations older than the oldest known Planner result are ignored.
+- An update log that cannot be read gives Event ID 1204 if nothing else shows an update, because it may hold one. Next to a reported
+  update it is named in the message. The time of the file decides whether it can hold something new. The same applies to an unreadable
+  log that is needed to find the installed version.
+- The content of the update log is read once. The result and the checkpoint always belong to the same content, even if M.E.Doc finishes
+  the update during the check.
+- Limit: the fresh M.E.Doc check result proves that the Planner logs are understood, but there is no such proof for the update logs.
+  If their format changes, an update started by hand is missed. A nightly update is then reported as failed.
+- Limit: the update logs only hold the last part of a version. If it starts again from a low number (11.02.x to 11.03.x), an update
+  started by hand is reported as failed until the first nightly update of the new series.
+
 ## Encoding and Timestamps
 
 - Logs use Windows-1251 (Cyrillic). With the wrong encoding the patterns do not match, which gives Event ID 1205.
@@ -64,7 +96,7 @@ encoding or text, missing logs and a failed M.E.Doc check all have the same effe
 
 ## Event IDs (Relevant Range)
 
-- **1000** Success — both markers present.
+- **1000** Success — both markers present, whoever started the update.
 - **1001** NoUpdate — fresh M.E.Doc check result, no update.
 - **1201** UpdateLogMissing — trigger found, but no update log with the update operation (reported as Failed).
 - **1204** EncodingError — a log file could not be read.
@@ -73,7 +105,7 @@ encoding or text, missing logs and a failed M.E.Doc check all have the same effe
 
 ## Outcomes in Practice
 
-- **Success:** Both markers found in last operation block.
+- **Success:** Both markers found in last operation block, from the nightly check or started by hand.
 - **Failed:** Any marker missing in the last operation block,
   or update log missing (checked for both `update_YYYY-MM-DD.log`
   and `update=PID_YYYY-MM-DD.log` formats).

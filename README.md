@@ -334,8 +334,8 @@ robocopy "C:\Source\MedocUpdateCheck" "\\YOUR_SERVER_NAME\C$\Script\MedocUpdateC
 checkpoint and updates are missed.
 
 Then create one Task Scheduler task per config, each with its own `-TaskName`. Choose a time at least two hours after M.E.Doc's own
-nightly update check. An earlier run can report an update as failed because it is still in progress, and can notice a missed M.E.Doc
-check only a day later:
+nightly update check. An earlier run can report an update as failed because it is still in progress (the next run then sends
+`UPDATE OK`), and can notice a missed M.E.Doc check only a day later:
 
 ```powershell
 # Task 1: Main Office at 08:00
@@ -405,7 +405,8 @@ Keep `-Scope Process`: without it, the command changes the policy for the whole 
 Read the reason in the message first. See [Example Telegram Messages](#example-telegram-messages) for what it means. Then:
 
 - Event ID 1101 or 1200: check that `MedocLogsPath` exists and holds the Planner logs
-- Event ID 1204: check that SYSTEM can read the log files
+- Event ID 1204: check that SYSTEM can read the log files. If an update log cannot be repaired, check the M.E.Doc version by hand and
+  set the checkpoint as shown below
 - Event ID 1205 once: M.E.Doc missed its nightly update check. Check its Planner
 - Event ID 1205 every day: open the newest log in `MedocLogsPath` and compare its name and lines with
   [Log File Requirements](#log-file-requirements). If M.E.Doc checks for updates less than once a day on this server, increase
@@ -503,6 +504,9 @@ M.E.Doc uses two naming conventions for update execution logs:
 
 The `Find-UpdateLogFile` function handles discovery of both formats with automatic fallback.
 
+M.E.Doc writes every update to these logs, whoever started it. So the script also finds updates that the Planner logs do not name:
+updates started by hand, and updates that finished after an earlier check.
+
 ```text
 dd.MM.yy H:mm:ss.mmm XXXXXXXX LEVEL Message
 25.09.25 11:32:14.150 00000001 INFO    IsProcessCheckPassed DI: True, AI: True
@@ -538,6 +542,11 @@ Duration: 1 min 57 sec
 Checked: 28.10.2025 12:33:45
 ```
 
+An update started by hand is reported too. M.E.Doc does not log its old version, so the message shows only the last part of the new
+one, for example `Version: 184`.
+
+Each update is reported once. If there were several updates since the last check, only the newest one is reported.
+
 ### ❌ Update Failed
 
 When update validation fails (missing required markers), Telegram notification shows:
@@ -556,6 +565,12 @@ The reason explains which markers were missing:
 - "Missing required markers: Version confirmation" - Update completed but version confirmation not found
 - "Missing required markers: Completion marker" - Update operation did not finish properly
 - "Update log file not found (...)" - M.E.Doc downloaded the update, but no log of the upgrade exists
+
+If the update succeeds later, the next check sends `UPDATE OK`. It does not matter whether M.E.Doc finished it or somebody repeated it
+by hand. Without a new attempt, the next check does not repeat `UPDATE FAILED`.
+
+A failed update that was started by hand shows `Version: unknown`, because M.E.Doc does not log which version it tried to install. An
+update started by hand that ends on the version you already had counts as failed too.
 
 Windows Event Log receives additional details with marker status for automated alerting.
 
@@ -592,7 +607,8 @@ M.E.Doc version by hand then, because the script does not look at this period ag
 Checked: 28.10.2025 12:33:45
 ```
 
-`UPDATE OK` and `UPDATE FAILED` get the same line if log records after the update are missing or unclear.
+`UPDATE OK` and `UPDATE FAILED` also get an extra `⚠️` line if other log records are missing or unclear, or if another update log cannot
+be read. For example, M.E.Doc changed its Planner logs, but the update log still shows a finished update.
 
 ## Module Functions
 
@@ -606,7 +622,8 @@ Returns status object with fields:
 
 - `Status`: "Success", "Failed", "NoUpdate", or "Error"
 - `ErrorId`: MedocEventId enum value (1000-1900+) for categorizing the result
-- For **Success/Failed**: Includes version info, timestamps, marker detection results, and reason text
+- For **Success/Failed**: Includes version info, timestamps, marker detection results, and reason text. For an update started by hand,
+  `FromVersion` is `$null` and `ToVersion` is only the last part of the version, or `unknown`
 - For **NoUpdate**: Status + ErrorId + message
 - For **Success/Failed/NoUpdate**: `CheckpointTime`, the `-SinceTime` value for the next check, and `Warning` if some log records are
   missing or unclear
@@ -634,6 +651,7 @@ Returns based on status:
 - **NoUpdate**: `ℹ️ NO UPDATE | ServerName\nChecked: time` (informational, not an error)
 - **Failed**: `❌ UPDATE FAILED | ServerName\nVersion: X → Y\nStarted: time\nFailed at: time\nReason: [reason]\nChecked: time`
 - **Error**, an unknown status or `$null`: `⚠️ CHECK NOT RELIABLE | ServerName\nReason: [reason]\nChecked: time`
+- If the old version is not known: `Version: Y`
 - If the result has a `Warning`: an extra line `⚠️ [warning]` before `Checked`
 
 **`Format-UpdateEventLogMessage`** - Creates Event Log entry text based on status

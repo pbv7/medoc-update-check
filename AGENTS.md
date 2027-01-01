@@ -68,6 +68,13 @@ When logs contain multiple updates, only the last operation is evaluated (`Find-
 Search for the start marker first. Searching for the completion marker first skips a trailing incomplete
 operation and reports the previous update as SUCCESS.
 
+The Planner logs only name updates started by M.E.Doc's nightly check. `Get-NewestUpdateOperation` therefore also
+searches the update logs for the newest operation since the checkpoint, whoever started it. This finds updates started
+by hand and failed updates that succeeded later. The newest operation wins.
+
+An operation counts by the time of its last record. The checkpoint must move past that time once it is reported,
+otherwise the same update is reported again on every run.
+
 ### Marker V: Version Confirmation
 
 - **Pattern:** `Версія програми - {TARGET_VERSION}`
@@ -94,11 +101,11 @@ operation and reports the previous update as SUCCESS.
 
 ### Outcomes & Event IDs
 
-- **SUCCESS** (1000): Both markers present
-- **FAILED** (1302): Missing marker(s)
+- **SUCCESS** (1000): Both markers present, also for an update started by hand
+- **FAILED** (1302): Missing marker(s) in the newest operation
 - **FAILED** (1201): Update triggered in `Planner.log`, but no update log contains the upgrade operation
 - **NO UPDATE** (1001): Fresh M.E.Doc check result, no update
-- **ENCODING ERROR** (1204): File read error
+- **ENCODING ERROR** (1204): A Planner log cannot be read, or an update log and nothing else shows an update
 - **PLANNER LOG UNRECOGNIZED** (1205): No fresh M.E.Doc check result, or an unknown update record
 
 ## Project Structure

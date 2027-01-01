@@ -487,7 +487,7 @@ If bot token needs rotation:
   - Requires investigation and remediation
 
 - **2** — Update detected but validation failed
-  - Update trigger found in the Planner logs
+  - Update found in the Planner logs or in the update logs
   - One or more required markers missing, version mismatch, or no update log found
   - Critical condition requiring immediate investigation
   - May indicate incomplete update or infrastructure issue
@@ -495,7 +495,8 @@ If bot token needs rotation:
 #### Recommended Alerting Strategy
 
 - Alert on exit codes 1 and 2
-- Do not restart automatically on exit code 2: the failed update was already reported, so a rerun reports NO UPDATE
+- Do not restart automatically on exit code 2: the failed update was already reported. A rerun reports `UPDATE OK` if the update
+  has succeeded since then, otherwise `NO UPDATE`
 - After exit code 1 a rerun is safe: the checkpoint did not move, so an update is still reported (only after Event ID 1500 the
   message can repeat)
 - Exit code 0 is expected for normal operations (Success or NoUpdate)
